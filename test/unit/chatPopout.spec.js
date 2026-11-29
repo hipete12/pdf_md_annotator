@@ -2,12 +2,13 @@
  * Unit tests for the chat's own window (pop-out) state
  */
 import { createAppStore } from '../../src/renderer/store'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
-const ipc = { invoke: async () => ({ success: true }), on: () => {} }
+const ipc = createMockPlatform()
 
 describe('Chat pop-out', () => {
   it('pops out (leaving full screen) and docks back', async () => {
-    const store = createAppStore({ ipcRenderer: ipc })
+    const store = createAppStore({ platform: ipc })
     expect(store.state.chat.popout).to.equal(false)
     expect(store.state.settings.chat.popoutBounds).to.equal(null)
     await store.dispatch('chat/setFullscreen', true)
@@ -19,7 +20,7 @@ describe('Chat pop-out', () => {
   })
 
   it('docks when the chat is reset (leaving the PDF)', async () => {
-    const store = createAppStore({ ipcRenderer: ipc })
+    const store = createAppStore({ platform: ipc })
     await store.dispatch('chat/setPopout', true)
     store.commit('chat/RESET')
     expect(store.state.chat.popout).to.equal(false)

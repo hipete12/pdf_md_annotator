@@ -6,6 +6,7 @@ import { fitWithin, imageFilesFrom, sanitizeAttachments } from '../../src/render
 import { buildRequestMessages, countImages, messageText } from '../../src/renderer/utils/chatPrompt'
 import { sanitizeSessions } from '../../src/renderer/store/chat'
 import { DEFAULT_SYSTEM_TEMPLATE, DEFAULT_USER_TEMPLATE } from '../../src/common/llm'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 const PNG = 'data:image/png;base64,AAAA'
@@ -78,17 +79,12 @@ describe('Images pasted into the chat', () => {
 
   describe('store', () => {
     async function setup({ vision = true } = {}) {
-      const calls = []
-      const ipc = {
-        invoke: async (channel, payload) => {
-          calls.push({ channel, payload })
-          if (channel === 'chat:load') return { success: true, data: null }
-          if (channel === 'llm:chat-start') return { started: true }
-          return { success: true }
-        },
-        on: () => {}
-      }
-      const store = createAppStore({ ipcRenderer: ipc })
+      const ipc = createMockPlatform({
+        'chat:load': () => ({ success: true, data: null }),
+        'llm:chat-start': () => ({ started: true })
+      })
+      const calls = ipc.calls
+      const store = createAppStore({ platform: ipc })
       store.commit('HYDRATE_SETTINGS', { llm: { provider: 'custom', baseUrls: { custom: 'http://x/v1' }, models: { custom: 'm' } } })
       store.commit('SET_LLM_MODELS', { providerId: 'custom', models: [{ id: 'm', vision }] })
       store.commit('SET_PDF_DOCUMENT', {

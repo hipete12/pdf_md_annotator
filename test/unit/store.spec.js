@@ -6,22 +6,12 @@ import { createAppStore } from '../../src/renderer/store'
 import {
   DEFAULT_STANDALONE_SYSTEM_TEMPLATE, DEFAULT_SYSTEM_TEMPLATE, PREVIOUS_STANDALONE_SYSTEM_TEMPLATES, PREVIOUS_SYSTEM_TEMPLATES
 } from '../../src/common/llm'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
-// Records every ipcRenderer.invoke call so save behaviour can be asserted
-const createMockIpc = () => {
-  const calls = []
-  return {
-    calls,
-    invoke: (channel, payload) => {
-      calls.push({ channel, payload })
-      return Promise.resolve({ success: true })
-    },
-    on: () => {},
-    removeListener: () => {}
-  }
-}
+// Records every invoke call so save behaviour can be asserted
+const createMockIpc = () => createMockPlatform()
 
-const createTestStore = (ipcRenderer = createMockIpc()) => createAppStore({ ipcRenderer })
+const createTestStore = (platform = createMockIpc()) => createAppStore({ platform })
 
 
 describe('Vuex Store', () => {

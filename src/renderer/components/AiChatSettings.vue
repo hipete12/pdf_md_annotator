@@ -373,13 +373,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useStore } from 'vuex'
 import { formatModelLabel, LLM_PROVIDERS, resolveVisionSupport } from '../../common/llm'
 import { DEFAULT_SETTINGS } from '../../common/constants'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  // Not running in Electron
-}
+import platform from '../platform'
 
 export default {
   name: 'AiChatSettings',
@@ -467,15 +461,15 @@ export default {
     })
 
     const refreshKeyStatus = async () => {
-      if (!ipcRenderer) return
-      const status = await ipcRenderer.invoke('llm:key-status')
+      if (!platform) return
+      const status = await platform.invoke('llm:key-status')
       keyStatus.value = status.keys
       keyStorageWeak.value = status.storage.weak
     }
 
     const saveKey = async () => {
-      if (!ipcRenderer || !keyDraft.value.trim()) return
-      const result = await ipcRenderer.invoke('llm:set-key', { providerId: provider.value.id, apiKey: keyDraft.value })
+      if (!platform || !keyDraft.value.trim()) return
+      const result = await platform.invoke('llm:set-key', { providerId: provider.value.id, apiKey: keyDraft.value })
       if (result.success) {
         keyStatus.value = result.keys
         keyDraft.value = ''
@@ -486,20 +480,20 @@ export default {
     }
 
     const removeKey = async () => {
-      if (!ipcRenderer) return
-      const result = await ipcRenderer.invoke('llm:set-key', { providerId: provider.value.id, apiKey: '' })
+      if (!platform) return
+      const result = await platform.invoke('llm:set-key', { providerId: provider.value.id, apiKey: '' })
       if (result.success) keyStatus.value = result.keys
       store.commit('SET_LLM_MODELS', { providerId: provider.value.id, models: [] })
       connection.value = { ok: false, message: '' }
     }
 
     const loadModels = async () => {
-      if (!ipcRenderer) return
+      if (!platform) return
       loadingModels.value = true
       connection.value = { ok: false, message: '' }
       try {
         const providerId = provider.value.id
-        const result = await ipcRenderer.invoke('llm:list-models', { providerId, baseUrl: baseUrl.value })
+        const result = await platform.invoke('llm:list-models', { providerId, baseUrl: baseUrl.value })
         if (result.success) {
           store.commit('SET_LLM_MODELS', { providerId, models: result.models })
           const vision = result.models.filter(m => m.vision).length
