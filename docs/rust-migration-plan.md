@@ -1,7 +1,7 @@
 # Rust Migration Plan
 
-Branch: `dev-rust` (cut from `dev` at `896507f`). This document is the plan of record for the
-migration; update it as decisions are made and phases complete.
+Branch: `dev-rust` (cut from `dev` at `896507f`). Tracking issue: #19. This document is the plan
+of record for the migration; update it as decisions are made and phases complete.
 
 ## 1. Summary
 
@@ -426,17 +426,21 @@ See section 7.
 
 ## 5. Timeline and ordering
 
-| Phase | Estimate (1 developer) | Depends on |
-|---|---|---|
-| 0 Spike + decisions | 1–2 weeks | — |
-| 1 Platform adapter (Electron) | 1–2 weeks | 0 (can start in parallel with the spike) |
-| 2 Tauri shell + core | 2–3 weeks | 0, 1 |
-| 3 LLM + agent + secrets | 2–3 weeks | 2 |
-| 4 Documents + Quarto | 1 week | 2 |
-| 5 Desktop integration + pop-out | 1–2 weeks | 2 |
-| 6 Tests + CI | 2 weeks (overlapping) | 2–5 |
-| 7 Packaging + release | 1–2 weeks | all |
-| **Total** | **~10–16 weeks** | |
+| Phase | Issue | Estimate (1 developer) | Depends on |
+|---|---|---|---|
+| 0 Spike + decisions | #20 | 1–2 weeks | — |
+| 1 Platform adapter (Electron) | #21 (with #15, #16) | 1–2 weeks | 0 (can start in parallel with the spike) |
+| 2 Tauri shell + core | #22 | 2–3 weeks | 0, 1 |
+| 3 LLM + agent + secrets | #23 | 2–3 weeks | 2 |
+| 4 Documents + Quarto | #24 | 1 week | 2 |
+| 5 Desktop integration | #25 | 1–2 weeks | 2 |
+| 5b Chat pop-out redesign | #26 | (in 5) | 2 |
+| 6 Tests + CI | #27 (with #18) | 2 weeks (overlapping) | 2–5 |
+| 7 Packaging + release | #28 | 1–2 weeks | all |
+| **Total** | | **~10–16 weeks** | |
+
+Issues that also help the Electron app, and should land on `dev`: #15 platform adapter, #16
+`contextIsolation`, #17 IPC path validation, #18 CI.
 
 Phases 3, 4 and 5 are independent once Phase 2 is done and can run in parallel with more than
 one developer.
@@ -649,7 +653,7 @@ Each item must work in the Tauri build on Linux and Windows before Electron is r
 
 ## 11. Immediate next steps
 
-1. Review this plan and record the decisions listed under Phase 0.
-2. Start Phase 0 (spike) on `rust/phase-0-spike`, and Phase 1 (platform adapter) on
-   `rust/phase-1-platform-adapter` in parallel.
-3. Set up CI on `dev-rust` (Rust + existing JS tests) so every later PR is checked.
+1. Review this plan and record the decisions listed under Phase 0 (#20).
+2. Start Phase 0 (spike) on `rust/phase-0-spike`, and the platform adapter (#15) on `dev` in
+   parallel.
+3. Set up CI (#18) so every later PR is checked.
