@@ -6,10 +6,11 @@ const CopyWebpackPlugin = require('copy-webpack-plugin')
 
 module.exports = {
   entry: './src/renderer/main.js',
-  target: 'electron-renderer',
-  externals: {
-    electron: 'commonjs electron'
-  },
+  // A plain web page: the window has no Node integration, and
+  // src/renderer/platform talks to the main process through the preload script
+  target: 'web',
+  // Bundle size hints are meant for websites; this is loaded from disk
+  performance: { hints: false },
   output: {
     path: path.resolve(__dirname, 'app-build/renderer'),
     filename: 'renderer.js',

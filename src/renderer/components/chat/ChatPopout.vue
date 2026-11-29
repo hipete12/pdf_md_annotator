@@ -20,13 +20,7 @@
 import { onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import { useStore } from 'vuex'
 import ChatPanel from './ChatPanel.vue'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = window.require('electron').ipcRenderer
-} catch (e) {
-  // Not in Electron
-}
+import platform from '../../platform'
 
 const DEFAULT_SIZE = { width: 480, height: 760 }
 
@@ -51,7 +45,7 @@ export default {
     let observers = []
     let closedPoll = null
 
-    const send = (channel) => ipcRenderer?.send(channel)
+    const send = (channel) => platform?.send(channel)
 
     // The app's stylesheets (style-loader <style> tags) and theme classes
     const copyStyle = (node) => child.document.head.appendChild(node.cloneNode(true))
@@ -90,23 +84,23 @@ export default {
       event.stopPropagation()
     }
     const onCtrlMouseDown = (event) => {
-      if (!event.ctrlKey || event.button !== 0 || !ipcRenderer) return
+      if (!event.ctrlKey || event.button !== 0 || !platform) return
       // Moving, not clicking, selecting or focusing what is under the pointer
       stopEvent(event)
       moving = true
       setRootClass('window-moving', true)
-      ipcRenderer.send('chat-popout:drag-start', { x: event.screenX, y: event.screenY })
+      platform.send('chat-popout:drag-start', { x: event.screenX, y: event.screenY })
     }
     const onMoveDrag = (event) => {
       if (!moving) return
       stopEvent(event)
-      ipcRenderer.send('chat-popout:drag-move', { x: event.screenX, y: event.screenY })
+      platform.send('chat-popout:drag-move', { x: event.screenX, y: event.screenY })
     }
     const onEndDrag = (event) => {
       if (!moving) return
       moving = false
       setRootClass('window-moving', false)
-      ipcRenderer.send('chat-popout:drag-end')
+      platform.send('chat-popout:drag-end')
       if (event?.type !== 'mouseup' || !child) return
       // The press and release make a click on what is under the pointer: drop it
       child.addEventListener('click', stopEvent, { capture: true, once: true })

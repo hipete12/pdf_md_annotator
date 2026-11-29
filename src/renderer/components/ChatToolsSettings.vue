@@ -234,13 +234,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
 import { DEFAULT_SETTINGS } from '../../common/constants'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  // Not running in Electron
-}
+import platform from '../platform'
 
 export default {
   name: 'ChatToolsSettings',
@@ -258,9 +252,9 @@ export default {
     const quarto = ref({ checked: false, found: false })
     const quartoPath = computed(() => store.state.settings.quarto?.path || '')
     const checkQuarto = async () => {
-      if (!ipcRenderer) return
+      if (!platform) return
       quarto.value = { checked: false, found: false }
-      const status = await ipcRenderer.invoke('quarto:status', { refresh: true })
+      const status = await platform.invoke('quarto:status', { refresh: true })
       quarto.value = { checked: true, ...status }
     }
     // The main process reads quarto.path from the saved settings
@@ -276,18 +270,18 @@ export default {
     const defaultFolder = ref('Documents/PDF Annotator/Chats')
 
     onMounted(async () => {
-      if (!ipcRenderer) return
+      if (!platform) return
       checkQuarto()
-      const status = await ipcRenderer.invoke('llm:key-status')
+      const status = await platform.invoke('llm:key-status')
       hasKey.value = Boolean(status?.keys?.tavily)
       if (!chat.value.chatsFolder) {
-        defaultFolder.value = await ipcRenderer.invoke('get-chats-folder').catch(() => defaultFolder.value)
+        defaultFolder.value = await platform.invoke('get-chats-folder').catch(() => defaultFolder.value)
       }
     })
 
     const setKey = async (apiKey) => {
-      if (!ipcRenderer) return
-      const result = await ipcRenderer.invoke('llm:set-key', { providerId: 'tavily', apiKey })
+      if (!platform) return
+      const result = await platform.invoke('llm:set-key', { providerId: 'tavily', apiKey })
       if (result.success) {
         hasKey.value = Boolean(result.keys.tavily)
         keyDraft.value = ''

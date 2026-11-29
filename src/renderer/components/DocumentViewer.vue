@@ -132,13 +132,7 @@
 <script>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useStore } from 'vuex'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  // Not running in Electron
-}
+import platform from '../platform'
 
 const MIN_RATIO = 0.25
 const MAX_RATIO = 0.75
@@ -164,12 +158,12 @@ export default {
     const chatPath = computed(() => store.state.chatPath)
 
     const render = async (run = false) => {
-      if (!ipcRenderer || !chatPath.value) return
+      if (!platform || !chatPath.value) return
       const id = ++renderId
       rendering.value = true
       runRequested.value = run
       error.value = null
-      const result = await ipcRenderer.invoke('doc:render', { chatPath: chatPath.value, run })
+      const result = await platform.invoke('doc:render', { chatPath: chatPath.value, run })
       if (id !== renderId) return // superseded by a newer render
       rendering.value = false
       if (result?.success) {
@@ -187,7 +181,7 @@ export default {
     const cancel = async () => {
       renderId++
       rendering.value = false
-      if (ipcRenderer) await ipcRenderer.invoke('doc:render-cancel')
+      if (platform) await platform.invoke('doc:render-cancel')
     }
 
     const close = () => store.commit('chat/SET_VIEWER', { open: false })

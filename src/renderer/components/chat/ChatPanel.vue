@@ -572,6 +572,7 @@ import { applyChatZoomAction, normalizeChatZoom } from '../../utils/chatZoom'
 import { imageFilesFrom, prepareImage } from '../../utils/chatImages'
 import { usesCustomTitleBar } from '../../../common/menuModel'
 import { fitTextarea } from '../../utils/fitTextarea'
+import platform from '../../platform'
 
 const MIN_WIDTH = 300
 const DEFAULT_WIDTH = 420
@@ -1066,7 +1067,7 @@ export default {
     // --- Full screen / own window --------------------------------------------
     const toggleFullscreen = () => store.dispatch('chat/setFullscreen', !fullscreen.value)
     const popOut = () => store.dispatch('chat/setPopout', true)
-    const customTitleBar = typeof process !== 'undefined' && usesCustomTitleBar(process.platform)
+    const customTitleBar = Boolean(platform) && usesCustomTitleBar(platform.os)
 
     // --- Resizing ----------------------------------------------------------
     const width = ref(store.state.settings.chat.panelWidth || DEFAULT_WIDTH)

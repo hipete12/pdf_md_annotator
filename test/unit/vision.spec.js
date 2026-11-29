@@ -3,6 +3,7 @@
  */
 import { createAppStore } from '../../src/renderer/store'
 import { selectVisionPages } from '../../src/renderer/utils/pageImages'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -31,21 +32,14 @@ describe('Chat with page images', () => {
   })
 
   async function setup({ visionEnabled = true, models = [], overrides = {}, model = 'vis-model' } = {}) {
-    const calls = []
     const rendered = []
-    const listeners = {}
-    const ipc = {
-      invoke: async (channel, payload) => {
-        calls.push({ channel, payload })
-        if (channel === 'chat:load') return { success: true, data: null }
-        if (channel === 'llm:chat-start') return { started: true }
-        return { success: true }
-      },
-      on: (channel, fn) => { listeners[channel] = fn },
-      emit: (channel, payload) => listeners[channel]?.({}, payload)
-    }
+    const ipc = createMockPlatform({
+      'chat:load': () => ({ success: true, data: null }),
+      'llm:chat-start': () => ({ started: true })
+    })
+    const calls = ipc.calls
     const store = createAppStore({
-      ipcRenderer: ipc,
+      platform: ipc,
       renderPageImage: async (doc, page) => { rendered.push(page); return `data:image/jpeg;base64,PAGE${page}` }
     })
     store.commit('HYDRATE_SETTINGS', {

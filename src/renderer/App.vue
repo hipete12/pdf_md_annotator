@@ -119,15 +119,10 @@ import PdfSearchBar from './components/PdfSearchBar.vue'
 import ChatPopout from './components/chat/ChatPopout.vue'
 import { usesCustomTitleBar } from '../common/menuModel'
 
-// Safely get ipcRenderer
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  console.warn('Running outside Electron context')
-}
+import platform from './platform'
+import { basename, dirname, join } from './utils/paths'
 
-const path = require('path')
+if (!platform) console.warn('Running outside the desktop app')
 
 // Configure PDF.js worker path
 if (typeof window !== 'undefined') {
@@ -182,7 +177,7 @@ export default {
     const settingsModalOpen = computed(() => store.state.settingsModalOpen)
     const settings = computed(() => store.state.settings)
     const chatVisible = computed(() => Boolean(store.state.settings.chat?.panelVisible))
-    const customTitleBar = Boolean(ipcRenderer) && usesCustomTitleBar(process.platform)
+    const customTitleBar = Boolean(platform) && usesCustomTitleBar(platform.os)
     const searchOpen = computed(() => store.state.search.open)
     const chatPopout = computed(() => store.state.chat.popout)
     const popoutTitle = computed(() => `Chat - ${String(store.state.pdfPath || '').split(/[\\/]/).pop()}`)
@@ -208,7 +203,7 @@ export default {
 
     // Native UI drawn by Electron (and the window background) follows suit
     watch(isDark, (dark) => {
-      ipcRenderer?.send('theme:changed', dark ? 'dark' : 'light')
+      platform?.send('theme:changed', dark ? 'dark' : 'light')
     }, { immediate: true })
     
     // Methods
@@ -235,7 +230,7 @@ export default {
       popoutWindow = win
       win?.addEventListener('keydown', handleGlobalKeydown)
     }
-    const handlePopoutBounds = (event, bounds) => {
+    const handlePopoutBounds = (bounds) => {
       if (!bounds) return
       store.commit('SET_SETTING', { path: 'chat.popoutBounds', value: bounds })
       store.dispatch('saveSettings')
@@ -304,25 +299,25 @@ export default {
     }
     
     const openFile = async () => {
-      if (!ipcRenderer) return
-      await ipcRenderer.invoke('open-file-dialog')
+      if (!platform) return
+      await platform.invoke('open-file-dialog')
     }
     
     // Standalone chats: the main process picks the file and sends 'open-chat'
     const newChat = async () => {
-      if (ipcRenderer) await ipcRenderer.invoke('chatfile:new')
+      if (platform) await platform.invoke('chatfile:new')
     }
     const openRecent = async (filePath) => {
-      if (ipcRenderer) await ipcRenderer.invoke('open-path', filePath)
+      if (platform) await platform.invoke('open-path', filePath)
     }
     const saveChatAs = () => store.dispatch('chat/saveAs')
     const closeWorkspace = () => store.dispatch('closeWorkspace')
-    const handleOpenChat = (event, payload) => {
+    const handleOpenChat = (payload) => {
       store.dispatch('openStandaloneChat', payload)
     }
     
     const loadPdf = async (filePath, annotations) => {
-      if (!ipcRenderer) return
+      if (!platform) return
       let loadingTask = null
       try {
         // If a previous load is still in flight, cancel/destroy it before starting a new one
@@ -336,7 +331,7 @@ export default {
         }
         
         console.log('Loading PDF:', filePath)
-        const buffer = await ipcRenderer.invoke('read-pdf-file', filePath)
+        const buffer = await platform.invoke('read-pdf-file', filePath)
         if (!buffer) {
           console.error('Failed to read PDF file')
           return
@@ -387,12 +382,12 @@ export default {
     
     // Load additional concatenated PDFs from saved .pdfmark data
     const loadConcatenatedPdfs = async (concatenatedPdfs) => {
-      if (!ipcRenderer) return
+      if (!platform) return
       
       for (const concat of concatenatedPdfs) {
         try {
           console.log('Loading concatenated PDF:', concat.pdfPath)
-          const buffer = await ipcRenderer.invoke('read-pdf-file', concat.pdfPath)
+          const buffer = await platform.invoke('read-pdf-file', concat.pdfPath)
           if (!buffer) {
             console.warn('Could not load concatenated PDF:', concat.pdfPath)
             continue
@@ -417,7 +412,7 @@ export default {
     }
     
     // IPC event handlers
-    const handleOpenPdf = (event, { filePath, annotations }) => {
+    const handleOpenPdf = ({ filePath, annotations }) => {
       loadPdf(filePath, annotations)
     }
     
@@ -464,28 +459,31 @@ export default {
     }
     
     // Lifecycle
+    let unsubscribers = []
     onMounted(() => {
       // Load settings
       store.dispatch('loadSettings')
       
-      // Register IPC listeners (only if in Electron)
-      if (ipcRenderer) {
-        ipcRenderer.on('open-pdf', handleOpenPdf)
-        ipcRenderer.on('open-chat', handleOpenChat)
-        ipcRenderer.on('save-file', handleSaveFile)
-        ipcRenderer.on('save-file-as', handleSaveFileAs)
-        ipcRenderer.on('toggle-sidebar', handleToggleSidebar)
-        ipcRenderer.on('chat-popout:bounds', handlePopoutBounds)
-        ipcRenderer.on('highlight-selection', handleHighlightSelection)
-        ipcRenderer.on('find', handleFind)
-        ipcRenderer.on('find-next', handleFindNext)
-        ipcRenderer.on('find-previous', handleFindPrevious)
-        ipcRenderer.on('zoom-in', handleZoomIn)
-        ipcRenderer.on('zoom-out', handleZoomOut)
-        ipcRenderer.on('zoom-reset', handleZoomReset)
-        ipcRenderer.on('open-settings', handleOpenSettings)
-        ipcRenderer.on('toggle-chat', handleToggleChat)
-        ipcRenderer.on('chat-attach-selection', handleAttachSelection)
+      // Main-process events (only in the desktop app)
+      if (platform) {
+        unsubscribers = [
+          ['open-pdf', handleOpenPdf],
+          ['open-chat', handleOpenChat],
+          ['save-file', handleSaveFile],
+          ['save-file-as', handleSaveFileAs],
+          ['toggle-sidebar', handleToggleSidebar],
+          ['chat-popout:bounds', handlePopoutBounds],
+          ['highlight-selection', handleHighlightSelection],
+          ['find', handleFind],
+          ['find-next', handleFindNext],
+          ['find-previous', handleFindPrevious],
+          ['zoom-in', handleZoomIn],
+          ['zoom-out', handleZoomOut],
+          ['zoom-reset', handleZoomReset],
+          ['open-settings', handleOpenSettings],
+          ['toggle-chat', handleToggleChat],
+          ['chat-attach-selection', handleAttachSelection]
+        ].map(([channel, handler]) => platform.on(channel, handler))
       }
       
       // Global keyboard shortcuts
@@ -498,24 +496,8 @@ export default {
     })
     
     onUnmounted(() => {
-      if (ipcRenderer) {
-        ipcRenderer.removeListener('open-pdf', handleOpenPdf)
-        ipcRenderer.removeListener('open-chat', handleOpenChat)
-        ipcRenderer.removeListener('save-file', handleSaveFile)
-        ipcRenderer.removeListener('save-file-as', handleSaveFileAs)
-        ipcRenderer.removeListener('toggle-sidebar', handleToggleSidebar)
-        ipcRenderer.removeListener('chat-popout:bounds', handlePopoutBounds)
-        ipcRenderer.removeListener('highlight-selection', handleHighlightSelection)
-        ipcRenderer.removeListener('find', handleFind)
-        ipcRenderer.removeListener('find-next', handleFindNext)
-        ipcRenderer.removeListener('find-previous', handleFindPrevious)
-        ipcRenderer.removeListener('zoom-in', handleZoomIn)
-        ipcRenderer.removeListener('zoom-out', handleZoomOut)
-        ipcRenderer.removeListener('zoom-reset', handleZoomReset)
-        ipcRenderer.removeListener('open-settings', handleOpenSettings)
-        ipcRenderer.removeListener('toggle-chat', handleToggleChat)
-        ipcRenderer.removeListener('chat-attach-selection', handleAttachSelection)
-      }
+      unsubscribers.forEach(unsubscribe => unsubscribe())
+      unsubscribers = []
       
       window.removeEventListener('keydown', handleGlobalKeydown)
       document.removeEventListener('copy', handlePdfSelectAllCopy)
@@ -633,7 +615,7 @@ export default {
         if (canSearch()) {
           e.preventDefault()
           // Pressed in the popped-out chat: the PDF is in the main window
-          if (e.view && e.view !== window) ipcRenderer?.send('window:focus')
+          if (e.view && e.view !== window) platform?.send('window:focus')
           openSearch()
         }
         return
@@ -726,38 +708,35 @@ export default {
       
       // If no PDF is open, just open this one
       if (!pdfDocument.value) {
-        if (ipcRenderer) {
-          await ipcRenderer.invoke('open-pdf-at-path', pdfFile.path)
+        if (platform) {
+          await platform.invoke('open-pdf-at-path', platform.getPathForFile(pdfFile))
         }
         return
       }
       
       // A PDF is already open - ask about concatenation
-      await handleConcatenatePdf(pdfFile.path)
+      if (platform) await handleConcatenatePdf(platform.getPathForFile(pdfFile))
     }
     
     const handleConcatenatePdf = async (droppedPdfPath) => {
-      if (!ipcRenderer) return
+      if (!platform) return
 
       const currentPdfPath = store.state.pdfPath
       if (!currentPdfPath) return
       
       try {
         // Show dialog asking where to concatenate
-        const result = await ipcRenderer.invoke('show-pdf-concat-dialog', {
-          pdfName: droppedPdfPath.split(/[\\/]/).pop()
+        const result = await platform.invoke('show-pdf-concat-dialog', {
+          pdfName: basename(droppedPdfPath)
         })
         
         if (result === 'cancel') return
         
         const position = result // 'beginning' or 'end'
-        const targetPath = path.join(
-          path.dirname(currentPdfPath),
-          path.basename(droppedPdfPath)
-        )
+        const targetPath = join(dirname(currentPdfPath), basename(droppedPdfPath))
         
         // Copy the dropped PDF to the same folder (with overwrite confirmation)
-        const copyResult = await ipcRenderer.invoke('copy-pdf-file', {
+        const copyResult = await platform.invoke('copy-pdf-file', {
           sourcePath: droppedPdfPath,
           targetPath: targetPath
         })
@@ -768,7 +747,7 @@ export default {
         }
         
         // Load the dropped PDF
-        const buffer = await ipcRenderer.invoke('read-pdf-file', targetPath)
+        const buffer = await platform.invoke('read-pdf-file', targetPath)
         if (!buffer) {
           console.error('Failed to read dropped PDF:', targetPath)
           return

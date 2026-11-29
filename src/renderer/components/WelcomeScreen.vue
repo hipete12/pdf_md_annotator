@@ -82,13 +82,7 @@
 
 <script>
 import { onMounted, ref } from 'vue'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  // Outside Electron (tests)
-}
+import platform from '../platform'
 
 const MAX_RECENT = 8
 
@@ -100,9 +94,9 @@ export default {
     const recent = ref([])
 
     onMounted(async () => {
-      if (!ipcRenderer) return
+      if (!platform) return
       try {
-        const files = await ipcRenderer.invoke('get-recent-files')
+        const files = await platform.invoke('get-recent-files')
         recent.value = (files || []).filter(f => f.exists).slice(0, MAX_RECENT)
       } catch (err) {
         console.warn('Could not load recent files:', err)

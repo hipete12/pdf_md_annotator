@@ -112,7 +112,7 @@ test.describe('Standalone chat', () => {
           chat: { chatsFolder: chats }
         }
       }))
-      const stored = await window.evaluate(() => require('electron').ipcRenderer.invoke('llm:set-key', { providerId: 'tavily', apiKey: 'tvly-test' }))
+      const stored = await window.evaluate(() => window.pdfAnnotator.invoke('llm:set-key', { providerId: 'tavily', apiKey: 'tvly-test' }))
       expect(stored.success).toBe(true)
 
       await window.getByRole('button', { name: /New chat/ }).click()

@@ -28,10 +28,8 @@ function startRenderer() {
 
 function startMain() {
   return new Promise((resolve, reject) => {
-    const compiler = webpack({
-      ...mainConfig,
-      mode: 'development'
-    })
+    // Main process and preload script
+    const compiler = webpack(mainConfig.map(config => ({ ...config, mode: 'development' })))
 
     compiler.watch({}, (err, stats) => {
       if (err) {
@@ -39,10 +37,10 @@ function startMain() {
         return
       }
 
+      // Multi-compiler stats: children are the main and preload bundles
       console.log(stats.toString({
         colors: true,
-        modules: false,
-        children: false
+        modules: false
       }))
 
       if (electronProcess) {

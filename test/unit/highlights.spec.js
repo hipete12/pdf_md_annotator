@@ -88,7 +88,7 @@ describe('Text highlights', () => {
     beforeEach(() => {
       const mock = ipc()
       calls = mock.calls
-      store = createAppStore({ ipcRenderer: mock })
+      store = createAppStore({ platform: mock })
       store.state.pdfPath = '/tmp/doc.pdf'
     })
 
@@ -132,7 +132,7 @@ describe('Text highlights', () => {
       const saved = calls.find(c => c.channel === 'save-pdfmark').payload.data
       expect(saved.highlights[2][0]).to.include({ color: '#facc15', text: 'apple' })
 
-      const other = createAppStore({ ipcRenderer: ipc() })
+      const other = createAppStore({ platform: ipc() })
       await other.dispatch('loadPdfmark', { annotations: {}, highlights: saved.highlights })
       expect(other.state.highlights).to.deep.equal(saved.highlights)
       // Files from before highlights load with none

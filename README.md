@@ -295,11 +295,14 @@ The application auto-saves changes to a temporary file (`.pdfmark.tmp`) every 2 
 src/
 ├── main/           # Electron main process
 │   ├── main.js     # Main entry point, IPC, files
+│   ├── preload.js  # The window's only bridge to the main process (allow-listed channels)
+│   ├── filePaths.js # Checks for file paths received over IPC
 │   ├── llm.js      # OpenAI-compatible client (streaming, tool calls)
 │   ├── agent.js    # Tool loop that always ends with a final answer
 │   ├── webTools.js # Tavily web_search / web_fetch
 │   └── quarto.js   # Find Quarto, render documents
 ├── renderer/       # Vue.js frontend
+│   ├── platform/   # Adapter for desktop calls (the only code that knows about Electron)
 │   ├── components/ # Vue components
 │   ├── store/      # Vuex store
 │   ├── utils/      # Utilities (markdown, etc.)
@@ -316,6 +319,15 @@ test/
 static/             # Static assets and application icons
 scripts/            # Build scripts
 ```
+
+### Renderer security
+
+The window runs with context isolation, without Node integration and sandboxed. Vue code talks to
+the main process only through `src/renderer/platform`, which wraps the API `src/main/preload.js`
+exposes on `window.pdfAnnotator`. The preload only passes the channels listed in
+`src/common/ipcChannels.js` (a unit test checks that list against `main.js` and the renderer), and
+handlers that take file paths validate them with `src/main/filePaths.js`. To add an IPC channel:
+handle it in `main.js`, add it to `ipcChannels.js`, and call it through `platform`.
 
 ### Running Tests
 
