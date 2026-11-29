@@ -1,29 +1,19 @@
 /**
- * Platform adapter for Electron (see ./index.js for the interface).
- * This is the only renderer module that may touch Electron or Node APIs.
+ * Platform adapter for Electron (see ./index.js for the interface). It wraps
+ * the API the preload script (src/main/preload.js) exposes on
+ * window.pdfAnnotator; the renderer itself has no Node or Electron access.
  */
 export function createElectronPlatform() {
-  let electron = null
-  try {
-    electron = require('electron')
-  } catch (e) {
-    return null
-  }
-  // Outside Electron, require('electron') resolves to the path of the binary
-  if (!electron || !electron.ipcRenderer) return null
-
-  const { ipcRenderer, clipboard } = electron
+  const bridge = typeof window !== 'undefined' ? window.pdfAnnotator : null
+  if (!bridge) return null
 
   return {
-    os: process.platform,
-    invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
-    send: (channel, ...args) => ipcRenderer.send(channel, ...args),
-    on(channel, listener) {
-      const wrapped = (event, ...args) => listener(...args)
-      ipcRenderer.on(channel, wrapped)
-      return () => ipcRenderer.removeListener(channel, wrapped)
-    },
-    writeClipboardText: (text) => clipboard.writeText(String(text)),
-    getPathForFile: (file) => (file && file.path) || ''
+    os: bridge.os,
+    invoke: (channel, ...args) => bridge.invoke(channel, ...args),
+    send: (channel, ...args) => bridge.send(channel, ...args),
+    on: (channel, listener) => bridge.on(channel, listener),
+    writeClipboardText: (text) => bridge.invoke('clipboard:write-text', String(text)),
+    // webUtils.getPathForFile (Electron 29+), else Electron's File.path
+    getPathForFile: (file) => (file && (bridge.getPathForFile(file) || file.path)) || ''
   }
 }

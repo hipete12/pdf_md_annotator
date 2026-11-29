@@ -7,10 +7,8 @@ function build() {
   console.log('Building main process...')
   
   return new Promise((resolve, reject) => {
-    webpack({
-      ...mainConfig,
-      mode: 'production'
-    }, (err, stats) => {
+    // Main process and preload script
+    webpack(mainConfig.map(config => ({ ...config, mode: 'production' })), (err, stats) => {
       if (err) {
         reject(err)
         return
@@ -21,10 +19,10 @@ function build() {
         return
       }
 
+      // Multi-compiler stats: children are the main and preload bundles
       console.log(stats.toString({
         colors: true,
-        modules: false,
-        children: false
+        modules: false
       }))
 
       console.log('Main process built successfully\n')

@@ -1,0 +1,71 @@
+/**
+ * The renderer runs without Node and reaches the main process only through
+ * the preload script's allow-listed channels (src/common/ipcChannels.js).
+ */
+const { test, expect } = require('@playwright/test')
+const path = require('path')
+const fs = require('fs')
+const { launchWithSettings, writeTestPdf } = require('./helpers')
+
+test.describe('Renderer isolation', () => {
+  let app, window, tempDir
+
+  test.beforeEach(async () => {
+    ({ app, window, tempDir } = await launchWithSettings(() => ({})))
+  })
+
+  test.afterEach(async () => {
+    await app?.close()
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  test('the page has no Node or Electron access', async () => {
+    const globals = await window.evaluate(() => ({
+      require: typeof require,
+      process: typeof process,
+      module: typeof module,
+      bridge: Object.keys(window.pdfAnnotator).sort()
+    }))
+    expect(globals).toEqual({
+      require: 'undefined',
+      process: 'undefined',
+      module: 'undefined',
+      bridge: ['getPathForFile', 'invoke', 'on', 'os', 'send']
+    })
+    const prefs = await app.evaluate(({ BrowserWindow }) => {
+      const { contextIsolation, nodeIntegration, sandbox } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences()
+      return { contextIsolation, nodeIntegration, sandbox }
+    })
+    expect(prefs).toEqual({ contextIsolation: true, nodeIntegration: false, sandbox: true })
+  })
+
+  test('channels outside the allow-list are refused', async () => {
+    const refused = await window.evaluate(() => window.pdfAnnotator.invoke('not-a-channel').then(() => 'allowed', err => err.message))
+    expect(refused).toContain('not allowed')
+    const sendThrows = await window.evaluate(() => {
+      try { window.pdfAnnotator.send('not-a-channel'); return false } catch { return true }
+    })
+    expect(sendThrows).toBe(true)
+    // Allowed channels work
+    const files = await window.evaluate(() => window.pdfAnnotator.invoke('get-recent-files'))
+    expect(Array.isArray(files)).toBe(true)
+  })
+
+  test('dropped files still have their path, and copying goes through the main process', async () => {
+    const pdf = path.join(tempDir, 'dropped.pdf')
+    writeTestPdf(pdf, ['dropped'])
+    await window.evaluate(() => {
+      const input = Object.assign(document.createElement('input'), { type: 'file', id: 'probe-file' })
+      document.body.appendChild(input)
+    })
+    await window.setInputFiles('#probe-file', pdf)
+    const filePath = await window.evaluate(() => {
+      const file = document.getElementById('probe-file').files[0]
+      return window.pdfAnnotator.getPathForFile(file) || file.path
+    })
+    expect(filePath).toBe(pdf)
+
+    expect(await window.evaluate(() => window.pdfAnnotator.invoke('clipboard:write-text', 'copied text'))).toBe(true)
+    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('copied text')
+  })
+})

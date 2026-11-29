@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, nativeTheme, screen, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const Store = require('electron-store')
@@ -145,8 +145,12 @@ function createWindow() {
     frame: !customTitleBar,
     backgroundColor: THEME_BACKGROUNDS[theme],
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      // The page gets no Node access; src/main/preload.js exposes the IPC
+      // channels it may use (src/common/ipcChannels.js)
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
       webSecurity: !isDev
     },
     icon: path.join(__dirname, '../../static/icons/icon.png'),
@@ -1061,6 +1065,12 @@ ipcMain.on('menu:click', (event, indexPath) => {
 })
 
 ipcMain.on('theme:changed', (event, theme) => applyTheme(theme))
+
+// The sandboxed renderer has no clipboard module of its own
+ipcMain.handle('clipboard:write-text', (event, text) => {
+  clipboard.writeText(String(text ?? ''))
+  return true
+})
 
 // App lifecycle
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
