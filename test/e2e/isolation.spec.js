@@ -68,4 +68,36 @@ test.describe('Renderer isolation', () => {
     expect(await window.evaluate(() => window.pdfAnnotator.invoke('clipboard:write-text', 'copied text'))).toBe(true)
     expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('copied text')
   })
+
+  test('file handlers refuse paths that are not what they expect', async () => {
+    const notes = path.join(tempDir, 'notes.txt')
+    fs.writeFileSync(notes, 'keep me')
+    const pdf = path.join(tempDir, 'paper.pdf')
+    writeTestPdf(pdf, ['paper'])
+    const invoke = (channel, payload) => window.evaluate(([c, p]) => window.pdfAnnotator.invoke(c, p), [channel, payload])
+
+    // Reading: only existing PDFs
+    expect(await invoke('read-pdf-file', notes)).toBe(null)
+    expect(await invoke('read-pdf-file', 'paper.pdf')).toBe(null)
+    expect((await invoke('read-pdf-file', pdf)).length).toBeGreaterThan(0)
+
+    // Writing next to a non-PDF path is refused and leaves the file alone
+    for (const channel of ['save-pdfmark', 'commit-pdfmark', 'chat:save']) {
+      const result = await invoke(channel, { pdfPath: notes, data: { annotations: {} } })
+      expect(result.success, channel).toBe(false)
+    }
+    expect(fs.readFileSync(notes, 'utf8')).toBe('keep me')
+    expect(fs.readdirSync(tempDir).sort()).toEqual(['notes.txt', 'paper.pdf', 'profile'])
+
+    expect((await invoke('chatfile:save', { chatPath: notes, data: {} })).success).toBe(false)
+    expect((await invoke('copy-pdf-file', { sourcePath: notes, targetPath: path.join(tempDir, 'copy.pdf') })).success).toBe(false)
+    expect((await invoke('copy-pdf-file', { sourcePath: pdf, targetPath: path.join(tempDir, 'copy.txt') })).success).toBe(false)
+    expect(await invoke('open-path', notes)).toBe(false)
+    expect(await invoke('open-pdf-at-path', notes)).toBe(false)
+    expect(fs.readdirSync(tempDir).sort()).toEqual(['notes.txt', 'paper.pdf', 'profile'])
+
+    // The PDF itself still works
+    expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(true)
+    expect(fs.existsSync(path.join(tempDir, 'paper.pdfmark.tmp'))).toBe(true)
+  })
 })

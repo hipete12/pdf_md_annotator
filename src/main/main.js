@@ -17,6 +17,7 @@ const { runAgent } = require('./agent')
 const { findQuarto, renderDocument, prepareForViewer } = require('./quarto')
 const crypto = require('crypto')
 const { createSecrets } = require('./secrets')
+const { checkPdfPath, checkChatPath, checkOpenablePath, siblingPath } = require('./filePaths')
 
 // Initialize store for settings. User settings live under the top-level keys
 // listed in SETTINGS_KEYS; recentFiles is app state, not a user setting.
@@ -398,7 +399,8 @@ const OPEN_FILTERS = [
 
 function openPath(filePath) {
   if (isChatFile(filePath)) openChatFile(filePath)
-  else openPdfFile(filePath)
+  else if (isPdfFile(filePath)) openPdfFile(filePath)
+  else dialog.showErrorBox('Cannot Open File', `Only PDF files and chats can be opened:\n${filePath}`)
 }
 
 function addRecentFile(filePath) {
@@ -421,7 +423,7 @@ function openPdfFile(filePath) {
   addRecentFile(filePath)
 
   // Check for .pdfmark file
-  const pdfmarkPath = filePath.replace(/\.pdf$/i, '.pdfmark')
+  const pdfmarkPath = siblingPath(filePath, '.pdfmark')
   let annotations = null
   
   if (fs.existsSync(pdfmarkPath)) {
@@ -464,11 +466,10 @@ ipcMain.handle('set-setting', (event, key, value) => {
   return store.get(key)
 })
 
-ipcMain.handle('save-pdfmark', async (event, { pdfPath, data }) => {
-  const pdfmarkPath = pdfPath.replace(/\.pdf$/i, '.pdfmark')
-  const tempPath = pdfmarkPath + '.tmp'
-  
+ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {
   try {
+    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const tempPath = pdfmarkPath + '.tmp'
     // Write to temp file first (auto-save)
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8')
     return { success: true, tempPath }
@@ -478,11 +479,10 @@ ipcMain.handle('save-pdfmark', async (event, { pdfPath, data }) => {
   }
 })
 
-ipcMain.handle('commit-pdfmark', async (event, { pdfPath }) => {
-  const pdfmarkPath = pdfPath.replace(/\.pdf$/i, '.pdfmark')
-  const tempPath = pdfmarkPath + '.tmp'
-  
+ipcMain.handle('commit-pdfmark', async (event, { pdfPath } = {}) => {
   try {
+    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const tempPath = pdfmarkPath + '.tmp'
     if (fs.existsSync(tempPath)) {
       // Move temp file to actual file
       fs.renameSync(tempPath, pdfmarkPath)
@@ -497,7 +497,12 @@ ipcMain.handle('commit-pdfmark', async (event, { pdfPath }) => {
 // Save As: copy the PDF to a new location and write its .pdfmark next to it,
 // then switch the window to the copy. Annotations are tied to "<name>.pdfmark"
 // beside the PDF, so saving only the .pdfmark elsewhere would not reload.
-ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data }) => {
+ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data } = {}) => {
+  try {
+    sourcePdfPath = checkPdfPath(sourcePdfPath)
+  } catch (err) {
+    return { success: false, error: err.message }
+  }
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save PDF and Annotations As',
     defaultPath: sourcePdfPath,
@@ -509,11 +514,11 @@ ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data }) => {
 
   let targetPdfPath = path.resolve(result.filePath)
   if (!/\.pdf$/i.test(targetPdfPath)) targetPdfPath += '.pdf'
-  const pdfmarkPath = targetPdfPath.replace(/\.pdf$/i, '.pdfmark')
+  const pdfmarkPath = siblingPath(targetPdfPath, '.pdfmark')
   const tempPath = pdfmarkPath + '.tmp'
 
   try {
-    if (targetPdfPath !== path.resolve(sourcePdfPath)) {
+    if (targetPdfPath !== sourcePdfPath) {
       fs.copyFileSync(sourcePdfPath, targetPdfPath)
     }
     fs.writeFileSync(tempPath, JSON.stringify({ ...data, pdfPath: targetPdfPath }, null, 2), 'utf8')
@@ -521,7 +526,7 @@ ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data }) => {
 
     // Bring the chat sessions along
     const sourceChatPath = getPdfchatPath(sourcePdfPath)
-    if (fs.existsSync(sourceChatPath) && targetPdfPath !== path.resolve(sourcePdfPath)) {
+    if (fs.existsSync(sourceChatPath) && targetPdfPath !== sourcePdfPath) {
       const chat = JSON.parse(fs.readFileSync(sourceChatPath, 'utf8'))
       writeJsonAtomic(getPdfchatPath(targetPdfPath), { ...chat, pdfPath: targetPdfPath })
     }
@@ -550,7 +555,7 @@ ipcMain.handle('open-file-dialog', async () => {
 
 ipcMain.handle('read-pdf-file', async (event, filePath) => {
   try {
-    const buffer = fs.readFileSync(filePath)
+    const buffer = fs.readFileSync(checkPdfPath(filePath, { mustExist: true }))
     return buffer
   } catch (err) {
     log.error('Failed to read PDF:', err)
@@ -576,8 +581,12 @@ ipcMain.handle('show-pdf-concat-dialog', async (event, { pdfName }) => {
 })
 
 // Copy PDF file to destination folder
-ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath }) => {
+ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath } = {}) => {
   try {
+    sourcePath = checkPdfPath(sourcePath, { mustExist: true })
+    targetPath = checkPdfPath(targetPath)
+    // Dropped from the folder it would be copied to: nothing to do
+    if (sourcePath === targetPath) return { success: true, targetPath }
     const fileName = path.basename(targetPath)
     
     // Check if file already exists
@@ -606,11 +615,13 @@ ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath }) => {
 
 // Open PDF directly at a specific path (for drag-drop when no PDF is open)
 ipcMain.handle('open-pdf-at-path', async (event, filePath) => {
-  if (filePath && fs.existsSync(filePath)) {
-    openPdfFile(filePath)
+  try {
+    openPdfFile(checkPdfPath(filePath, { mustExist: true }))
     return true
+  } catch (err) {
+    log.warn('Not opening PDF:', err.message)
+    return false
   }
-  return false
 })
 
 // ---------------------------------------------------------------------------
@@ -619,7 +630,7 @@ ipcMain.handle('open-pdf-at-path', async (event, filePath) => {
 
 // Chat sessions live in "<name>.pdfchat" next to the PDF
 function getPdfchatPath(pdfPath) {
-  return pdfPath.replace(/\.pdf$/i, '.pdfchat')
+  return siblingPath(path.resolve(pdfPath), '.pdfchat')
 }
 
 function writeJsonAtomic(filePath, data) {
@@ -628,8 +639,13 @@ function writeJsonAtomic(filePath, data) {
   fs.renameSync(tempPath, filePath)
 }
 
-ipcMain.handle('chat:load', (event, { pdfPath }) => {
-  const chatPath = getPdfchatPath(pdfPath)
+ipcMain.handle('chat:load', (event, { pdfPath } = {}) => {
+  let chatPath
+  try {
+    chatPath = getPdfchatPath(checkPdfPath(pdfPath))
+  } catch (err) {
+    return { success: false, error: err.message }
+  }
   if (!fs.existsSync(chatPath)) return { success: true, data: null }
   try {
     return { success: true, data: JSON.parse(fs.readFileSync(chatPath, 'utf8')) }
@@ -639,9 +655,9 @@ ipcMain.handle('chat:load', (event, { pdfPath }) => {
   }
 })
 
-ipcMain.handle('chat:save', (event, { pdfPath, data }) => {
+ipcMain.handle('chat:save', (event, { pdfPath, data } = {}) => {
   try {
-    writeJsonAtomic(getPdfchatPath(pdfPath), data)
+    writeJsonAtomic(getPdfchatPath(checkPdfPath(pdfPath)), data)
     return { success: true }
   } catch (err) {
     log.error('Failed to save .pdfchat:', err)
@@ -797,8 +813,9 @@ function backupDocument(docPath, keep = 10) {
 
 ipcMain.handle('chatfile:new', () => ({ chatPath: newChat() }))
 
-ipcMain.handle('chatfile:save', (event, { chatPath, data }) => {
+ipcMain.handle('chatfile:save', (event, { chatPath, data } = {}) => {
   try {
+    chatPath = checkChatPath(chatPath)
     const isNew = !fs.existsSync(chatPath)
     fs.mkdirSync(path.dirname(chatPath), { recursive: true })
     writeJsonAtomic(chatPath, data)
@@ -813,7 +830,12 @@ ipcMain.handle('chatfile:save', (event, { chatPath, data }) => {
 // Save As copies the chat (and its document, if any) under a new name and
 // switches to the copy. Both target files are checked before anything is
 // written.
-ipcMain.handle('chatfile:save-as', async (event, { chatPath, data }) => {
+ipcMain.handle('chatfile:save-as', async (event, { chatPath, data } = {}) => {
+  try {
+    chatPath = checkChatPath(chatPath)
+  } catch (err) {
+    return { success: false, error: err.message }
+  }
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save Chat As',
     defaultPath: chatPath,
@@ -979,11 +1001,13 @@ ipcMain.handle('doc:render-cancel', () => {
 })
 
 ipcMain.handle('open-path', (event, filePath) => {
-  if (filePath && fs.existsSync(filePath)) {
-    openPath(filePath)
+  try {
+    openPath(checkOpenablePath(filePath, { mustExist: true }))
     return true
+  } catch (err) {
+    log.warn('Not opening file:', err.message)
+    return false
   }
-  return false
 })
 
 ipcMain.handle('get-recent-files', () => store.get('recentFiles', []).map(filePath => ({
