@@ -161,7 +161,7 @@ test.describe('Standalone chat', () => {
     await expect(window.locator('.chat-commands li')).toHaveCount(1)
     await window.screenshot({ path: path.join(__dirname, '../../test-results/commands.png') })
     await window.press('.chat-input', 'Enter')
-    await expect(window.locator('.chat-input')).toHaveValue('/generate ')
+    await expect(window.locator('.chat-input')).toHaveText('/generate ')
     await window.type('.chat-input', 'focus on examples')
     await window.press('.chat-input', 'Enter')
 

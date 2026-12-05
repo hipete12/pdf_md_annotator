@@ -681,7 +681,7 @@ export default {
       // Ctrl+Z to undo
       if (e.ctrlKey && e.key === 'z' && !e.shiftKey) {
         // Don't undo if user is typing in an input
-        if (e.target.closest('textarea, input')) return
+        if (isTextEntryTarget(e.target)) return
         
         e.preventDefault()
         store.dispatch('undo')
@@ -690,7 +690,7 @@ export default {
       // Ctrl+Y or Ctrl+Shift+Z to redo
       if ((e.ctrlKey && e.key === 'y') || (e.ctrlKey && e.shiftKey && e.key === 'Z')) {
         // Don't redo if user is typing in an input
-        if (e.target.closest('textarea, input')) return
+        if (isTextEntryTarget(e.target)) return
         
         e.preventDefault()
         store.dispatch('redo')

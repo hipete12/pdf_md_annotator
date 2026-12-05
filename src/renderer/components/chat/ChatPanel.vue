@@ -443,14 +443,11 @@
         class="chat-input-wrap"
         :class="{ disabled: !hasModel }"
       >
-        <textarea
+        <ChatLatexInput
           ref="input"
           v-model="draft"
-          class="chat-input"
-          rows="1"
           :placeholder="!hasModel ? 'Choose a model below or in Settings' : standalone ? 'Ask anything…  (/ for commands)' : 'Ask about this document…'"
           :disabled="!hasModel"
-          @input="autoGrow"
           @keydown="onComposerKeydown"
           @paste="onComposerPaste"
         />
@@ -574,6 +571,7 @@ import ChatSessionList from './ChatSessionList.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
 import ChatBranchMap from './ChatBranchMap.vue'
 import ChatDocEvent from './ChatDocEvent.vue'
+import ChatLatexInput from './ChatLatexInput.vue'
 import { listCommands, parseCommand } from '../../../common/docGen'
 import { formatCost } from '../../../common/llm'
 import { describePageRanges } from '../../utils/chatPrompt'
@@ -581,7 +579,6 @@ import { contextClass, contextKindLabel, contextLocation, rangeToText } from '..
 import { applyChatZoomAction, normalizeChatZoom } from '../../utils/chatZoom'
 import { imageFilesFrom, prepareImage } from '../../utils/chatImages'
 import { usesCustomTitleBar } from '../../../common/menuModel'
-import { fitTextarea } from '../../utils/fitTextarea'
 
 const MIN_WIDTH = 300
 const DEFAULT_WIDTH = 420
@@ -589,7 +586,7 @@ const DEFAULT_WIDTH = 420
 export default {
   name: 'ChatPanel',
 
-  components: { ChatMessage, ChatSessionList, ChatModelPicker, ChatBranchMap, ChatDocEvent },
+  components: { ChatMessage, ChatSessionList, ChatModelPicker, ChatBranchMap, ChatDocEvent, ChatLatexInput },
 
   props: {
     // Standalone chat (no PDF): fills the window, one session per file
@@ -711,7 +708,6 @@ export default {
     // The popped-out chat's document, for selections in replies there
     let ownDocument = null
     onMounted(() => {
-      autoGrow()
       const doc = panel.value?.ownerDocument
       if (doc && doc !== document) {
         ownDocument = doc
@@ -835,9 +831,6 @@ export default {
     const chatPath = computed(() => store.state.chatPath)
 
     // --- Sending -----------------------------------------------------------
-    // Up to the CSS max-height (see fitTextarea: zoom-safe, no stray scrollbar)
-    const autoGrow = () => fitTextarea(input.value)
-
     // --- Slash commands (standalone chats) ----------------------------------
     const commandIndex = ref(0)
     const commandsDismissed = ref(false)
@@ -874,7 +867,6 @@ export default {
         if (text === undefined) {
           draft.value = ''
           await nextTick()
-          autoGrow()
         }
         await runCommandText(content)
         return
@@ -886,7 +878,6 @@ export default {
       if (text === undefined) {
         draft.value = ''
         await nextTick()
-        autoGrow()
       }
       stickToBottom.value = true
       await store.dispatch('chat/sendMessage', { text: content })
@@ -1077,12 +1068,6 @@ export default {
 
     // Keep the newest message in view as the text grows or shrinks
     watch(zoom, () => { if (stickToBottom.value) scrollToBottom() })
-    // The message box is sized while typing; size it again when its width
-    // changes (zoom, full screen)
-    watch([zoom, fullscreen], async () => {
-      await nextTick()
-      autoGrow()
-    })
 
     // --- Full screen / own window --------------------------------------------
     const toggleFullscreen = () => store.dispatch('chat/setFullscreen', !fullscreen.value)
@@ -1247,7 +1232,6 @@ export default {
       suggestions,
       width,
       resizing,
-      autoGrow,
       send,
       stop,
       retry,
@@ -1837,33 +1821,10 @@ export default {
   opacity: 0.6;
 }
 
-.chat-input {
-  width: 100%;
-  min-width: 0;
-  min-height: 24px;
-  max-height: 200px;
-  padding: 2px 0;
-  border: none;
-  outline: none;
-  resize: none;
-  background: transparent;
-  color: var(--text-color);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
 .chat-input-actions {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-/* One line, cut with an ellipsis, so a narrow composer shows no scrollbar */
-.chat-input::placeholder {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-vision-toggle {

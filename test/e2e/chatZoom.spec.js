@@ -124,27 +124,29 @@ test.describe('Chat zoom', () => {
     await launch({ chat: { panelVisible: true } }, [path.join(pdfDir, 'doc.pdf')])
     await window.waitForSelector('.chat-input')
     const box = () => window.locator('.chat-input').evaluate(el => ({
-      rows: el.rows,
-      overflow: getComputedStyle(el).overflowY,
+      height: el.clientHeight,
       fits: el.scrollHeight <= el.clientHeight
     }))
     await window.locator('.chat-input').focus()
+    const baseHeight = (await box()).height
     // 75% ... 200% and back, the way Ctrl +/- step through them
     for (const key of ['-', '-', '=', '=', '=', '=', '=', '=', '=', '=', '0']) {
       await window.keyboard.press(`Control+${key}`)
-      expect(await box()).toEqual({ rows: 1, overflow: 'hidden', fits: true })
+      expect(await box()).toEqual({ height: baseHeight, fits: true })
     }
 
     // It still grows with the text, and scrolls only past its maximum height
     await window.keyboard.press('Control+=')
     await window.keyboard.type('one')
     for (let i = 0; i < 3; i++) await window.keyboard.press('Shift+Enter')
-    expect((await box()).rows).toBe(4)
+    const grown = await box()
+    expect(grown.height).toBeGreaterThan(baseHeight * 2)
+    expect(grown.fits).toBe(true)
     for (let i = 0; i < 20; i++) await window.keyboard.press('Shift+Enter')
-    expect(await box()).toMatchObject({ overflow: 'auto' })
+    expect((await box()).fits).toBe(false)
     await window.locator('.chat-input').fill('')
     await window.locator('.chat-input').dispatchEvent('input')
-    expect(await box()).toEqual({ rows: 1, overflow: 'hidden', fits: true })
+    expect(await box()).toEqual({ height: baseHeight, fits: true })
   })
 
   test('a standalone chat always zooms the chat and keeps the zoom', async () => {
