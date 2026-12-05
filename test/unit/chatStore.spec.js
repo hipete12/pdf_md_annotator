@@ -488,6 +488,19 @@ describe('Context chips', () => {
     expect(last).to.equal('<selected_context>\n[p. 1, PDF excerpt]\nPage one text\n</selected_context>')
     expect(store.getters['chat/activeSession'].title).to.equal('Selected context')
   })
+
+  it('keeps the same pending chip id when updating text for the same note', async () => {
+    const { store } = await setup()
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n1', page: 1, pageId: 1, text: 'hello' })
+    const firstId = chat(store).pendingContext.id
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n1', page: 1, pageId: 1, text: 'hello world' })
+    expect(chat(store).pendingContext.id).to.equal(firstId)
+    expect(chat(store).pendingContext.text).to.equal('hello world')
+
+    // A different note gets a fresh id
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n2', page: 1, pageId: 1, text: 'other' })
+    expect(chat(store).pendingContext.id).to.not.equal(firstId)
+  })
 })
 
 describe('Page navigation state', () => {
@@ -745,5 +758,51 @@ describe('Leaving a PDF for a chat', () => {
     expect(saved.payload.pdfPath).to.equal('/docs/paper.pdf')
     expect(Object.values(saved.payload.data.annotations).flat()).to.have.length(1)
     expect(ipc.lastCall('commit-pdfmark')).to.equal(undefined)
+  })
+})
+
+describe('Session cost tracking', () => {
+  it('stays null when API returns no cost or pricing info', async () => {
+    const { store, ipc } = await setup()
+    await store.dispatch('chat/sendMessage', { text: 'Hello' })
+    const { requestId } = ipc.lastCall('llm:chat-start').payload
+    ipc.emit('llm:chat-delta', { requestId, content: 'Hi' })
+    ipc.emit('llm:chat-done', { requestId, model: 'test-model', usage: { prompt_tokens: 50, completion_tokens: 20 } })
+    await tick(50)
+    expect(store.getters['chat/sessionCost']).to.equal(null)
+    expect(store.getters['chat/lastReplyCost']).to.equal(null)
+  })
+
+  it('accumulates API-reported cost across turns and persists it', async () => {
+    const { store, ipc } = await setup()
+    await store.dispatch('chat/sendMessage', { text: 'First' })
+    let req = ipc.lastCall('llm:chat-start').payload
+    ipc.emit('llm:chat-delta', { requestId: req.requestId, content: 'One' })
+    ipc.emit('llm:chat-done', { requestId: req.requestId, usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.0015 } })
+    await tick(50)
+    expect(store.getters['chat/sessionCost']).to.be.closeTo(0.0015, 1e-12)
+    expect(store.getters['chat/lastReplyCost']).to.be.closeTo(0.0015, 1e-12)
+
+    await store.dispatch('chat/sendMessage', { text: 'Second' })
+    req = ipc.lastCall('llm:chat-start').payload
+    ipc.emit('llm:chat-delta', { requestId: req.requestId, content: 'Two' })
+    ipc.emit('llm:chat-done', { requestId: req.requestId, usage: { prompt_tokens: 200, completion_tokens: 40, cost: 0.0025 } })
+    await tick(50)
+    expect(store.getters['chat/sessionCost']).to.be.closeTo(0.004, 1e-12)
+    expect(store.getters['chat/lastReplyCost']).to.be.closeTo(0.0025, 1e-12)
+  })
+
+  it('computes cost from API-returned model pricing when usage has tokens only', async () => {
+    const { store, ipc } = await setup()
+    store.commit('SET_LLM_MODELS', {
+      providerId: 'custom',
+      models: [{ id: 'test-model', name: 'Test', pricing: { prompt: 0.000001, completion: 0.000002 } }]
+    })
+    await store.dispatch('chat/sendMessage', { text: 'Priced' })
+    const { requestId } = ipc.lastCall('llm:chat-start').payload
+    ipc.emit('llm:chat-delta', { requestId, content: 'Reply' })
+    ipc.emit('llm:chat-done', { requestId, usage: { prompt_tokens: 1000, completion_tokens: 500 } })
+    await tick(50)
+    expect(store.getters['chat/sessionCost']).to.be.closeTo(0.002, 1e-12)
   })
 })

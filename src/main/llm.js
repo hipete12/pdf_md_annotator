@@ -12,7 +12,8 @@ const {
   getModelsUrl,
   reasoningRequestFields,
   parseOllamaThinking,
-  parseLmStudioReasoning
+  parseLmStudioReasoning,
+  extractUsageCost
 } = require('../common/llm')
 
 const APP_REFERER = 'https://github.com/hipete12/pdf_md_annotator'
@@ -183,6 +184,8 @@ async function streamChat({ providerId, baseUrl, apiKey, model, messages, temper
 
   const body = { model, messages, stream: true }
   if (typeof temperature === 'number') body.temperature = temperature
+  // Ask OpenRouter to include usage and cost accounting in the final SSE chunk
+  if (provider.id === 'openrouter') body.usage = { include: true }
   if (Array.isArray(tools) && tools.length) {
     body.tools = tools
     if (toolChoice) body.tool_choice = toolChoice
@@ -196,7 +199,8 @@ async function streamChat({ providerId, baseUrl, apiKey, model, messages, temper
     signal
   }, { effort: reasoningEffort })
 
-  const result = { content: '', reasoning: '', model: null, usage: null, finishReason: null, toolCalls: [] }
+  const result = { content: '', reasoning: '', model: null, usage: null, cost: null, finishReason: null, toolCalls: [] }
+  let topLevelCost = null
   const callsByIndex = new Map()
   let streamError = null
   const parser = createSseParser((event) => {
@@ -207,6 +211,7 @@ async function streamChat({ providerId, baseUrl, apiKey, model, messages, temper
       result.model = event.model || result.model
       result.usage = event.usage || result.usage
       result.finishReason = event.finishReason || result.finishReason
+      if (typeof event.cost === 'number') topLevelCost = event.cost
     } else if (event.type === 'tool_call') {
       let call = callsByIndex.get(event.index)
       if (!call) {
@@ -235,6 +240,7 @@ async function streamChat({ providerId, baseUrl, apiKey, model, messages, temper
   }
 
   if (streamError) throw new LlmError({ code: 'stream', message: streamError })
+  result.cost = extractUsageCost(result.usage, { topLevelCost })
   result.toolCalls = [...callsByIndex.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([index, call]) => ({ ...call, id: call.id || `call_${index}` }))

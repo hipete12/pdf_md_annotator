@@ -7,6 +7,7 @@ import { marked } from 'marked'
 import katex from 'katex'
 import Prism from 'prismjs'
 import createDOMPurify from 'dompurify'
+import { parseLatexSegments } from './latexInput'
 
 // Import Prism languages (like MarkText does)
 import 'prismjs/components/prism-javascript'
@@ -115,6 +116,58 @@ export function renderMath(math, displayMode = false, macros = {}) {
     const errorHtml = `<span class="math-error" title="${escapeHtml(err.message)}">LaTeX Error: ${escapeHtml(math)}</span>`
     return errorHtml
   }
+}
+
+/**
+ * Strictly render a LaTeX expression for live editor previews.
+ * Returns `{ ok: true, html }` on success or `{ ok: false, error }` when invalid.
+ * @param {string} math
+ * @param {object} [options]
+ * @param {boolean} [options.displayMode=false]
+ * @param {object} [options.macros={}]
+ * @returns {{ ok: boolean, html?: string, error?: string }}
+ */
+export function renderMathStrict(math, { displayMode = false, macros = {} } = {}) {
+  try {
+    const html = katex.renderToString(math, {
+      displayMode,
+      throwOnError: true,
+      macros: { ...macros },
+      trust: isTrustedKatexCommand,
+      strict: false
+    })
+    return { ok: true, html: sanitizeHtml(html) }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Invalid LaTeX' }
+  }
+}
+
+/**
+ * Render a sent user chat message: preserves plain text & line breaks verbatim
+ * while rendering inline ($...$) and display ($$...$$) LaTeX expressions.
+ * @param {string} text
+ * @param {object} [options]
+ * @param {object} [options.latexMacros={}]
+ * @returns {string} sanitized HTML
+ */
+export function renderUserMessage(text, { latexMacros = {} } = {}) {
+  if (!text) return ''
+  const segments = parseLatexSegments(text)
+  const html = segments.map((seg) => {
+    if (seg.type === 'text') return escapeHtml(seg.raw)
+    const rendered = renderMathStrict(seg.math, {
+      displayMode: seg.type === 'display',
+      macros: latexMacros
+    })
+    if (!rendered.ok) {
+      return `<span class="math-error" title="${escapeHtml(rendered.error)}">&lt;error&gt;</span>`
+    }
+    const tex = escapeHtml(seg.math)
+    return seg.type === 'display'
+      ? `<div class="math-block" data-tex="${tex}">${rendered.html}</div>`
+      : `<span class="math-inline" data-tex="${tex}">${rendered.html}</span>`
+  }).join('')
+  return sanitizeHtml(html)
 }
 
 /**
@@ -285,6 +338,8 @@ export async function loadLanguage(lang) {
 export default {
   renderMarkdown,
   renderMath,
+  renderMathStrict,
+  renderUserMessage,
   sanitizeHtml,
   clearMathCache,
   getAvailableLanguages,

@@ -66,7 +66,7 @@ test.describe('Images in the chat', () => {
     const thumbs = window.locator('.chat-image-thumb')
     await expect(thumbs).toHaveCount(2)
     // Text pastes are unaffected and the box keeps working
-    await expect(window.locator('.chat-input')).toHaveValue('')
+    await expect(window.locator('.chat-input')).toHaveText('')
 
     // Remove the second one before sending
     await thumbs.nth(1).locator('.chat-image-remove').click()

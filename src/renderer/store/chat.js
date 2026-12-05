@@ -13,7 +13,7 @@ import { buildRequestMessages, countImages, estimateTokens, formatDocument, mess
 import { MAX_IMAGES_PER_MESSAGE, sanitizeAttachments } from '../utils/chatImages'
 import { extractDocumentPages } from '../utils/documentText'
 import { renderPageImage as defaultRenderPageImage, selectVisionPages } from '../utils/pageImages'
-import { LLM_PROVIDERS, resolveVisionSupport } from '../../common/llm'
+import { LLM_PROVIDERS, extractUsageCost, resolveVisionSupport, sumSessionCost } from '../../common/llm'
 import { chatBaseName } from '../../common/chatFiles'
 import { buildGenerateMessages, extractQmd, formatTranscript, parseCommand } from '../../common/docGen'
 import { activePath, ancestorsOf, normalizeTree, pointersToShow, siblingsOf, subtreeIds } from '../utils/chatTree'
@@ -168,6 +168,21 @@ export function createChatModule({ platform, renderPageImage = defaultRenderPage
         return Boolean(state.target?.kind === 'standalone' ? tools.webStandalone : tools.webPdf)
       },
       sortedSessions: (state) => [...state.sessions].sort((a, b) => b.modified.localeCompare(a.modified)),
+      // Total API-reported USD cost for the active session, or null when unavailable
+      sessionCost: (state, getters) => sumSessionCost(getters.activeSession),
+      // Cost of the most recent assistant reply on the active branch (for tooltips)
+      lastReplyCost: (state, getters) => {
+        const list = getters.activeMessages
+        for (let i = list.length - 1; i >= 0; i--) {
+          const m = list[i]
+          if (m.role !== 'assistant') continue
+          const cost = typeof m.cost === 'number' && Number.isFinite(m.cost) && m.cost >= 0
+            ? m.cost
+            : extractUsageCost(m.usage)
+          if (cost !== null) return cost
+        }
+        return null
+      },
       isStreaming: (state) => Boolean(state.streaming),
       isGenerating: (state) => Boolean(state.generating),
       // True while anything is talking to the model
@@ -664,7 +679,7 @@ export function createChatModule({ platform, renderPageImage = defaultRenderPage
       },
 
       // Called by the IPC plugin when a stream finishes or fails
-      async finishStream({ commit, state, dispatch }, { requestId, result, error }) {
+      async finishStream({ commit, state, dispatch, rootState }, { requestId, result, error }) {
         const streaming = state.streaming
         if (!streaming || streaming.requestId !== requestId) return
         const patch = { pending: false }
@@ -672,6 +687,13 @@ export function createChatModule({ platform, renderPageImage = defaultRenderPage
           if (result.model) patch.model = result.model
           if (result.usage) patch.usage = result.usage
           if (result.finishReason) patch.finishReason = result.finishReason
+          const session = findSession(state, streaming.sessionId)
+          const existing = findMessage(state, streaming.sessionId, streaming.messageId)
+          const { providerId, model: configuredModel } = modelForSession(session, rootState.settings.llm)
+          const modelId = result.model || existing?.model || configuredModel
+          const pricing = (rootState.llmModels?.[providerId] || []).find(m => m.id === modelId)?.pricing || null
+          const cost = extractUsageCost(result.usage, { topLevelCost: result.cost, pricing })
+          if (cost !== null) patch.cost = cost
         }
         if (error) patch.error = { code: error.code, message: error.message }
         commit('UPDATE_MESSAGE', { sessionId: streaming.sessionId, messageId: streaming.messageId, patch })
@@ -914,11 +936,22 @@ export function createChatModule({ platform, renderPageImage = defaultRenderPage
       },
 
       // Called by the IPC plugin when the document request finishes or fails
-      async finishGenerate({ commit, dispatch, state, getters }, { requestId, result, error }) {
+      async finishGenerate({ commit, dispatch, state, getters, rootState }, { requestId, result, error }) {
         const generating = state.generating
         if (!generating || generating.requestId !== requestId) return
         const { sessionId, eventId, afterMessageId } = generating
         const patch = (p) => commit('UPDATE_DOC_EVENT', { sessionId, eventId, patch: p })
+        if (result) {
+          const session = findSession(state, sessionId)
+          const { providerId, model: configuredModel } = modelForSession(session, rootState.settings.llm)
+          const modelId = result.model || configuredModel
+          const pricing = (rootState.llmModels?.[providerId] || []).find(m => m.id === modelId)?.pricing || null
+          const cost = extractUsageCost(result.usage, { topLevelCost: result.cost, pricing })
+          const usagePatch = {}
+          if (result.usage) usagePatch.usage = result.usage
+          if (cost !== null) usagePatch.cost = cost
+          if (Object.keys(usagePatch).length) patch(usagePatch)
+        }
         let failure = error ? error.message : null
         if (!failure && result?.finishReason === 'length') {
           failure = 'The document was cut off by the model\'s output limit, so it was not saved. Try a model with a longer output or ask for a shorter document.'
@@ -950,8 +983,18 @@ export function createChatModule({ platform, renderPageImage = defaultRenderPage
         commit('SET_FULLSCREEN', Boolean(value))
       },
 
-      setPendingContext({ commit }, context) {
-        commit('SET_PENDING_CONTEXT', context ? { id: uuidv4(), ...context } : null)
+      setPendingContext({ commit, state }, context) {
+        if (!context) {
+          commit('SET_PENDING_CONTEXT', null)
+          return
+        }
+        // Keep the same id when updating the pending chip for the same note so
+        // Vue updates it in place instead of re-mounting & re-animating it.
+        const existing = state.pendingContext
+        const id = existing && context.kind === 'note' && existing.kind === 'note' && existing.noteId === context.noteId
+          ? existing.id
+          : uuidv4()
+        commit('SET_PENDING_CONTEXT', { id, ...context })
       },
 
       attachPendingContext({ commit, state }) {

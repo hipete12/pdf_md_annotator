@@ -18,7 +18,11 @@ import {
   parseOllamaThinking,
   parseLmStudioReasoning,
   reasoningRequestFields,
-  formatModelLabel
+  formatModelLabel,
+  extractUsageCost,
+  mergeUsage,
+  sumSessionCost,
+  formatCost
 } from '../../src/common/llm'
 import { DEFAULT_SETTINGS } from '../../src/common/constants'
 const { listModels, streamChat } = require('../../src/main/llm')
@@ -245,6 +249,64 @@ describe('LLM helpers', () => {
     expect(DEFAULT_SETTINGS.llm.systemTemplate).to.include('{{document}}')
     expect(DEFAULT_SETTINGS.chat.visionEnabled).to.equal(false)
   })
+
+  describe('cost extraction and formatting', () => {
+    it('reads model pricing from /models when present and omits it otherwise', () => {
+      const models = normalizeModelList({
+        data: [
+          { id: 'openrouter/priced', pricing: { prompt: '0.000003', completion: '0.000015' } },
+          { id: 'openai/plain' }
+        ]
+      })
+      const byId = Object.fromEntries(models.map(m => [m.id, m]))
+      expect(byId['openrouter/priced'].pricing).to.deep.equal({ prompt: 0.000003, completion: 0.000015 })
+      expect(byId['openai/plain'].pricing).to.equal(undefined)
+    })
+
+    it('extracts cost only when API reports cost or model pricing + usage tokens', () => {
+      expect(extractUsageCost({ prompt_tokens: 100, completion_tokens: 50 })).to.equal(null)
+      expect(extractUsageCost(null)).to.equal(null)
+      expect(extractUsageCost({ cost: 0.00125 })).to.equal(0.00125)
+      expect(extractUsageCost({ cost: 0 })).to.equal(0)
+      expect(extractUsageCost({ total_cost: 0.004 })).to.equal(0.004)
+      expect(extractUsageCost({ cost: 0.0001, is_byok: true, cost_details: { upstream_inference_cost: 0.002 } }))
+        .to.be.closeTo(0.0021, 1e-12)
+      expect(extractUsageCost(null, { topLevelCost: 0.003 })).to.equal(0.003)
+      expect(extractUsageCost(
+        { prompt_tokens: 1000, completion_tokens: 500 },
+        { pricing: { prompt: 0.000002, completion: 0.000006 } }
+      )).to.be.closeTo(0.005, 1e-12)
+    })
+
+    it('merges usage and sums session costs cleanly', () => {
+      const merged = mergeUsage(
+        { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, cost: 0.001 },
+        { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180, cost: 0.002 }
+      )
+      expect(merged.prompt_tokens).to.equal(250)
+      expect(merged.completion_tokens).to.equal(50)
+      expect(merged.total_tokens).to.equal(300)
+      expect(merged.cost).to.be.closeTo(0.003, 1e-12)
+
+      expect(sumSessionCost({ messages: [{ role: 'assistant', usage: { total_tokens: 10 } }] })).to.equal(null)
+      expect(sumSessionCost({
+        messages: [
+          { role: 'assistant', cost: 0.0012 },
+          { role: 'assistant', usage: { cost: 0.0008 } }
+        ],
+        docEvents: [{ id: 'e1', cost: 0.002 }]
+      })).to.be.closeTo(0.004, 1e-12)
+    })
+
+    it('formats USD costs compactly', () => {
+      expect(formatCost(null)).to.equal('')
+      expect(formatCost(0)).to.equal('$0.00')
+      expect(formatCost(0.00005)).to.equal('<$0.0001')
+      expect(formatCost(0.0042)).to.equal('$0.0042')
+      expect(formatCost(0.1234)).to.equal('$0.123')
+      expect(formatCost(2.5)).to.equal('$2.50')
+    })
+  })
 })
 
 describe('LLM client (fake server)', () => {
@@ -348,6 +410,17 @@ describe('LLM client (fake server)', () => {
     expect(byId['google/gemma-4-26b-a4b'].efforts).to.deep.equal(['none', 'high'])
     expect(byId['nemotron-loaded']).to.include({ defaultEffort: 'low' })
     expect(byId.plain.efforts).to.equal(null)
+  })
+
+  it('requests usage accounting for OpenRouter and captures returned cost', async () => {
+    handler = (req, res) => sse(res, [
+      { choices: [{ delta: { content: 'Hi' } }] },
+      { model: 'a/b', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.00042 } },
+      '[DONE]'
+    ])
+    const result = await streamChat({ providerId: 'openrouter', baseUrl, apiKey: 'k', model: 'a/b', messages: [] })
+    expect(lastRequest.body.usage).to.deep.equal({ include: true })
+    expect(result.cost).to.equal(0.00042)
   })
 
   it('sends the effort as reasoning.effort to OpenRouter and reasoning_effort elsewhere', async () => {

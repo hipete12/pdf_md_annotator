@@ -217,6 +217,51 @@
         <!-- Web search, standalone chats, documents -->
         <ChatToolsSettings />
         
+        <!-- Auto-Save Settings -->
+        <div class="settings-section">
+          <h3 class="settings-section-title">Auto-Save</h3>
+
+          <div class="settings-row">
+            <label
+              class="settings-label"
+              for="autosave-enabled"
+            >Enable Auto-Save</label>
+            <input
+              id="autosave-enabled"
+              type="checkbox"
+              :checked="settings.autoSave.enabled"
+              aria-describedby="autosave-hint"
+              @change="updateSetting('autoSave.enabled', $event.target.checked)"
+            >
+          </div>
+
+          <div class="settings-row">
+            <label
+              class="settings-label"
+              :class="{ 'settings-label-disabled': !settings.autoSave.enabled }"
+              for="autosave-delay"
+            >Inactivity Delay (seconds)</label>
+            <input
+              id="autosave-delay"
+              type="number"
+              class="settings-input"
+              :value="settings.autoSave.delaySeconds"
+              :disabled="!settings.autoSave.enabled"
+              :min="minAutoSaveSeconds"
+              :max="maxAutoSaveSeconds"
+              @change="updateAutoSaveDelay($event)"
+            >
+          </div>
+          <p
+            id="autosave-hint"
+            class="settings-hint settings-row-hint"
+          >
+            {{ settings.autoSave.enabled
+              ? `Automatically saves annotations after ${settings.autoSave.delaySeconds} ${settings.autoSave.delaySeconds === 1 ? 'second' : 'seconds'} of inactivity.`
+              : 'Auto-save is off. Press Ctrl+S to save changes manually.' }}
+          </p>
+        </div>
+
         <!-- UI Settings -->
         <div class="settings-section">
           <h3 class="settings-section-title">UI Settings</h3>
@@ -286,7 +331,12 @@
 <script>
 import { ref, computed } from 'vue'
 import { useStore } from 'vuex'
-import { createDefaultSettings } from '../../common/constants'
+import {
+  createDefaultSettings,
+  MAX_AUTO_SAVE_SECONDS,
+  MIN_AUTO_SAVE_SECONDS,
+  normalizeAutoSaveDelay
+} from '../../common/constants'
 import { fontOptionValue } from '../utils/fonts'
 import AiChatSettings from './AiChatSettings.vue'
 import ChatToolsSettings from './ChatToolsSettings.vue'
@@ -309,6 +359,12 @@ export default {
     
     const updateSetting = (path, value) => {
       store.commit('SET_SETTING', { path, value })
+    }
+
+    const updateAutoSaveDelay = (event) => {
+      const value = normalizeAutoSaveDelay(event.target.value)
+      event.target.value = value
+      updateSetting('autoSave.delaySeconds', value)
     }
     
     const updateLatexMacros = (jsonStr) => {
@@ -351,6 +407,9 @@ export default {
       settings,
       latexMacrosJson,
       updateSetting,
+      updateAutoSaveDelay,
+      minAutoSaveSeconds: MIN_AUTO_SAVE_SECONDS,
+      maxAutoSaveSeconds: MAX_AUTO_SAVE_SECONDS,
       updateLatexMacros,
       captureShortcut,
       resetToDefaults,
