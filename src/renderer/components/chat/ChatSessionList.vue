@@ -62,7 +62,7 @@
           >
             <span class="chat-session-title">{{ session.title }}</span>
             <span class="chat-session-meta">
-              {{ formatDate(session.modified) }} · {{ countLabel(session) }}
+              {{ formatDate(session.modified) }} · {{ countLabel(session) }}{{ sessionCostLabel(session) }}
             </span>
           </button>
           <button
@@ -93,6 +93,7 @@
 
 <script>
 import { nextTick, ref } from 'vue'
+import { formatCost, sumSessionCost } from '../../../common/llm'
 
 export default {
   name: 'ChatSessionList',
@@ -145,7 +146,12 @@ export default {
       return n === 1 ? '1 question' : `${n} questions`
     }
 
-    return { editingId, confirmingId, draft, renameInput, startRename, commitRename, remove, formatDate, countLabel }
+    const sessionCostLabel = (session) => {
+      const cost = sumSessionCost(session)
+      return cost !== null ? ` · ${formatCost(cost)}` : ''
+    }
+
+    return { editingId, confirmingId, draft, renameInput, startRename, commitRename, remove, formatDate, countLabel, sessionCostLabel }
   }
 }
 </script>

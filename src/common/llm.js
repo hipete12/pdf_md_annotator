@@ -330,6 +330,15 @@ export function normalizeModelList(body) {
       effortSource: guessed ? 'guess' : 'unknown'
     }
 
+    // Per-token pricing reported by the provider (e.g. OpenRouter /models)
+    const rawPromptPrice = item?.pricing?.prompt
+    const rawCompletionPrice = item?.pricing?.completion
+    const promptPrice = rawPromptPrice !== undefined && rawPromptPrice !== null && rawPromptPrice !== '' ? Number(rawPromptPrice) : NaN
+    const completionPrice = rawCompletionPrice !== undefined && rawCompletionPrice !== null && rawCompletionPrice !== '' ? Number(rawCompletionPrice) : NaN
+    const pricing = Number.isFinite(promptPrice) && promptPrice >= 0 && Number.isFinite(completionPrice) && completionPrice >= 0
+      ? { prompt: promptPrice, completion: completionPrice }
+      : null
+
     models.push({
       id,
       name: item?.name || id,
@@ -338,6 +347,7 @@ export function normalizeModelList(body) {
       visionSource,
       // OpenRouter lists supported request parameters; null = unknown
       tools: Array.isArray(item?.supported_parameters) ? item.supported_parameters.includes('tools') : null,
+      ...(pricing ? { pricing } : {}),
       ...reasoning
     })
   }
@@ -404,12 +414,13 @@ export function createSseParser(onEvent) {
         })
       }
     }
-    if (json.usage || choice?.finish_reason) {
+    if (json.usage || choice?.finish_reason || typeof json.cost === 'number') {
       onEvent({
         type: 'meta',
         model: json.model || null,
         usage: json.usage || null,
-        finishReason: choice?.finish_reason || null
+        finishReason: choice?.finish_reason || null,
+        ...(typeof json.cost === 'number' ? { cost: json.cost } : {})
       })
     }
   }
@@ -524,4 +535,116 @@ export function getModelsUrl(provider, baseUrl) {
  */
 export function joinUrl(baseUrl, path) {
   return `${String(baseUrl || '').replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
+}
+
+const isNonNegativeNumber = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+/**
+ * Extract the USD cost of a single completion from API-reported usage/cost
+ * fields, or from API-reported model pricing + usage tokens.
+ * Returns null when the API did not provide cost or pricing information.
+ * @param {object|null|undefined} usage
+ * @param {object} [options]
+ * @param {number|null} [options.topLevelCost]
+ * @param {{ prompt: number, completion: number }|null} [options.pricing]
+ * @returns {number|null}
+ */
+export function extractUsageCost(usage, { topLevelCost = null, pricing = null } = {}) {
+  if (isNonNegativeNumber(topLevelCost)) return topLevelCost
+  if (usage && typeof usage === 'object') {
+    if (isNonNegativeNumber(usage.cost)) {
+      const upstream = usage.is_byok && isNonNegativeNumber(usage.cost_details?.upstream_inference_cost)
+        ? usage.cost_details.upstream_inference_cost
+        : 0
+      return usage.cost + upstream
+    }
+    if (isNonNegativeNumber(usage.total_cost)) return usage.total_cost
+    if (
+      pricing &&
+      isNonNegativeNumber(pricing.prompt) &&
+      isNonNegativeNumber(pricing.completion) &&
+      isNonNegativeNumber(usage.prompt_tokens) &&
+      isNonNegativeNumber(usage.completion_tokens)
+    ) {
+      return usage.prompt_tokens * pricing.prompt + usage.completion_tokens * pricing.completion
+    }
+  }
+  return null
+}
+
+/**
+ * Sum token counts and cost fields from two usage objects (e.g. across
+ * multiple tool-calling rounds of one assistant reply).
+ * @param {object|null|undefined} a
+ * @param {object|null|undefined} b
+ * @returns {object|null}
+ */
+export function mergeUsage(a, b) {
+  if (!a) return b || null
+  if (!b) return a
+  const merged = { ...a, ...b }
+  for (const key of ['prompt_tokens', 'completion_tokens', 'total_tokens', 'cost', 'total_cost']) {
+    if (isNonNegativeNumber(a[key]) && isNonNegativeNumber(b[key])) {
+      merged[key] = a[key] + b[key]
+    } else if (isNonNegativeNumber(a[key])) {
+      merged[key] = a[key]
+    } else if (isNonNegativeNumber(b[key])) {
+      merged[key] = b[key]
+    }
+  }
+  const upA = a.cost_details?.upstream_inference_cost
+  const upB = b.cost_details?.upstream_inference_cost
+  if (isNonNegativeNumber(upA) || isNonNegativeNumber(upB)) {
+    merged.cost_details = {
+      ...(a.cost_details || {}),
+      ...(b.cost_details || {}),
+      upstream_inference_cost: (isNonNegativeNumber(upA) ? upA : 0) + (isNonNegativeNumber(upB) ? upB : 0)
+    }
+  }
+  return merged
+}
+
+/**
+ * Sum the API-reported cost across all messages and document generation events
+ * in a chat session. Returns null when no entry has cost data.
+ * @param {object|null|undefined} session
+ * @returns {number|null}
+ */
+export function sumSessionCost(session) {
+  if (!session) return null
+  let total = 0
+  let hasAny = false
+  for (const message of session.messages || []) {
+    const cost = isNonNegativeNumber(message?.cost)
+      ? message.cost
+      : extractUsageCost(message?.usage)
+    if (cost !== null) {
+      total += cost
+      hasAny = true
+    }
+  }
+  for (const event of session.docEvents || []) {
+    const cost = isNonNegativeNumber(event?.cost)
+      ? event.cost
+      : extractUsageCost(event?.usage)
+    if (cost !== null) {
+      total += cost
+      hasAny = true
+    }
+  }
+  return hasAny ? total : null
+}
+
+/**
+ * Format a USD cost for compact display next to token counts.
+ * @param {number|null|undefined} usd
+ * @returns {string}
+ */
+export function formatCost(usd) {
+  if (!isNonNegativeNumber(usd)) return ''
+  if (usd === 0) return '$0.00'
+  if (usd < 0.0001) return '<$0.0001'
+  if (usd < 0.01) return `$${usd.toFixed(4)}`
+  if (usd < 1) return `$${usd.toFixed(3)}`
+  return `$${usd.toFixed(2)}`
 }

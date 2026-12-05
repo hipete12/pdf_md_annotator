@@ -534,6 +534,13 @@
         >
           ~{{ formatTokens(lastRequest.estimatedTokens) }}{{ contextLength ? ` / ${formatTokens(contextLength)}` : '' }} tokens{{ lastRequest.images ? ` + ${lastRequest.images} img` : '' }}{{ lastRequest.truncated ? ' · partial document' : '' }}
         </span>
+        <span
+          v-if="!status && sessionCost !== null"
+          class="chat-cost"
+          :title="costTitle"
+        >
+          {{ lastRequest ? '· ' : '' }}{{ formatCost(sessionCost) }}
+        </span>
         <span class="chat-hint">Shift+Enter for a new line</span>
       </div>
     </footer>
@@ -566,6 +573,7 @@ import ChatModelPicker from './ChatModelPicker.vue'
 import ChatBranchMap from './ChatBranchMap.vue'
 import ChatDocEvent from './ChatDocEvent.vue'
 import { listCommands, parseCommand } from '../../../common/docGen'
+import { formatCost } from '../../../common/llm'
 import { describePageRanges } from '../../utils/chatPrompt'
 import { contextClass, contextKindLabel, contextLocation, rangeToText } from '../../utils/contextChips'
 import { applyChatZoomAction, normalizeChatZoom } from '../../utils/chatZoom'
@@ -611,6 +619,8 @@ export default {
     const status = computed(() => chat.value.status)
     const notice = computed(() => chat.value.notice)
     const lastRequest = computed(() => chat.value.lastRequest)
+    const sessionCost = computed(() => store.getters['chat/sessionCost'])
+    const lastReplyCost = computed(() => store.getters['chat/lastReplyCost'])
 
     // Session's own model if chosen, else the default from Settings
     const modelId = computed(() => store.getters['chat/sessionModel'].model)
@@ -985,7 +995,16 @@ export default {
       store.dispatch('chat/selectSession', id)
       showSessions.value = false
       stickToBottom.value = true
-      scrollToBottom()
+      const costTitle = computed(() => {
+      if (sessionCost.value === null) return ''
+      const total = formatCost(sessionCost.value)
+      if (lastReplyCost.value !== null && lastReplyCost.value !== sessionCost.value) {
+        return `Session cost: ${total} (last reply: ${formatCost(lastReplyCost.value)})`
+      }
+      return `Session cost: ${total}`
+    })
+
+    scrollToBottom()
     }
     const renameSession = (payload) => store.dispatch('chat/renameSession', payload)
     const deleteSession = (id) => store.dispatch('chat/deleteSession', id)
@@ -1149,6 +1168,15 @@ export default {
       return `Estimated text size of the last request (images not counted). ${pages}${limit}`
     })
 
+    const costTitle = computed(() => {
+      if (sessionCost.value === null) return ''
+      const total = formatCost(sessionCost.value)
+      if (lastReplyCost.value !== null && lastReplyCost.value !== sessionCost.value) {
+        return `Session cost: ${total} (last reply: ${formatCost(lastReplyCost.value)})`
+      }
+      return `Session cost: ${total}`
+    })
+
     scrollToBottom()
 
     return {
@@ -1232,6 +1260,9 @@ export default {
       startResize,
       resetWidth,
       formatTokens,
+      formatCost,
+      sessionCost,
+      costTitle,
       tokenTitle,
       tokenLevel,
       contextLength
@@ -1915,6 +1946,11 @@ export default {
 .chat-tokens.over {
   color: var(--danger-color);
   font-weight: 600;
+}
+
+.chat-cost {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-hint {
