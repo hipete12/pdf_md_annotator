@@ -159,13 +159,7 @@
 <script>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { formatAccelerator } from '../../common/menuModel'
-
-let ipcRenderer = null
-try {
-  ipcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  // Outside Electron (unit tests)
-}
+import platform from '../platform'
 
 const isItem = item => item.type !== 'separator'
 
@@ -182,7 +176,7 @@ export default {
     const title = ref('PDF Annotator')
     const maximized = ref(false)
     const focused = ref(document.hasFocus())
-    const platform = ref(process.platform)
+    const os = ref(platform?.os || '')
 
     // Open menu (index into menuData), highlighted row, open submenu
     const openIndex = ref(-1)
@@ -197,7 +191,7 @@ export default {
       .filter(item => item.visible)
       .map(item => ({
         ...item,
-        accelerator: formatAccelerator(item.accelerator, platform.value),
+        accelerator: formatAccelerator(item.accelerator, os.value),
         submenu: item.submenu ? prepare(item.submenu) : null
       }))
 
@@ -209,11 +203,11 @@ export default {
 
     const openMenu = computed(() => topMenus.value.find(m => m.index === openIndex.value) || null)
 
-    const send = (channel, ...args) => ipcRenderer?.send(channel, ...args)
+    const send = (channel, ...args) => platform?.send(channel, ...args)
 
     const loadMenu = async () => {
-      if (!ipcRenderer) return
-      menuData.value = await ipcRenderer.invoke('menu:get')
+      if (!platform) return
+      menuData.value = await platform.invoke('menu:get')
     }
 
     const closeMenus = () => {
@@ -381,8 +375,9 @@ export default {
       closeMenus()
     }
 
-    const onTitle = (event, value) => { title.value = value }
-    const onState = (event, state) => { maximized.value = Boolean(state.maximized) }
+    let unsubscribers = []
+    const onTitle = (value) => { title.value = value }
+    const onState = (state) => { maximized.value = Boolean(state.maximized) }
 
     onMounted(async () => {
       window.addEventListener('keydown', onKeydown, true)
@@ -390,14 +385,16 @@ export default {
       window.addEventListener('focus', onFocus)
       window.addEventListener('blur', onBlur)
       document.addEventListener('mousedown', onPointerDown, true)
-      if (!ipcRenderer) return
-      ipcRenderer.on('window:title', onTitle)
-      ipcRenderer.on('window:state', onState)
-      ipcRenderer.on('menu:changed', loadMenu)
-      const state = await ipcRenderer.invoke('window:get-state')
+      if (!platform) return
+      unsubscribers = [
+        platform.on('window:title', onTitle),
+        platform.on('window:state', onState),
+        platform.on('menu:changed', loadMenu)
+      ]
+      const state = await platform.invoke('window:get-state')
       title.value = state.title
       maximized.value = state.maximized
-      platform.value = state.platform
+      os.value = state.platform
       await loadMenu()
     })
 
@@ -407,10 +404,8 @@ export default {
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('mousedown', onPointerDown, true)
-      if (!ipcRenderer) return
-      ipcRenderer.removeListener('window:title', onTitle)
-      ipcRenderer.removeListener('window:state', onState)
-      ipcRenderer.removeListener('menu:changed', loadMenu)
+      unsubscribers.forEach(unsubscribe => unsubscribe())
+      unsubscribers = []
     })
 
     return {

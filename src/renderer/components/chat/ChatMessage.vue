@@ -253,13 +253,7 @@ import ChatEditBox from './ChatEditBox.vue'
 import ChatToolSteps from './ChatToolSteps.vue'
 import { contextClass, contextKindLabel, contextLocation } from '../../utils/contextChips'
 import { formatModelLabel } from '../../../common/llm'
-
-let clipboard = null
-try {
-  clipboard = require('electron').clipboard
-} catch (e) {
-  // Not running in Electron
-}
+import platform from '../../platform'
 
 export default {
   name: 'ChatMessage',
@@ -296,7 +290,7 @@ export default {
 
     const copy = async () => {
       const text = props.message.content
-      if (clipboard) clipboard.writeText(text)
+      if (platform) await platform.writeClipboardText(text)
       else await navigator.clipboard?.writeText(text)
       copied.value = true
       setTimeout(() => { copied.value = false }, 1200)

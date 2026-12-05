@@ -100,7 +100,7 @@ export function sanitizeSessions(data) {
     }))
 }
 
-export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderPageImage }) {
+export function createChatModule({ platform, renderPageImage = defaultRenderPageImage }) {
   return {
     namespaced: true,
 
@@ -370,9 +370,9 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
       async loadForPdf({ commit, state, dispatch }, pdfPath) {
         if (state.streaming || state.generating) await dispatch('stop')
         commit('RESET')
-        if (!pdfPath || !ipcRenderer) return
+        if (!pdfPath || !platform) return
         const target = { kind: 'pdf', path: pdfPath }
-        const result = await ipcRenderer.invoke('chat:load', { pdfPath })
+        const result = await platform.invoke('chat:load', { pdfPath })
         if (!result?.success) {
           commit('SET_NOTICE', `Could not read the chat file: ${result?.error || 'unknown error'}`)
           commit('SET_SESSIONS', { target, sessions: [] })
@@ -404,15 +404,15 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
       },
 
       async persist({ state, commit, dispatch }) {
-        if (!state.target || !ipcRenderer) return
+        if (!state.target || !platform) return
         const data = await dispatch('snapshot')
         let result
         if (state.target.kind === 'standalone') {
           // Nothing is written for a chat that has not started yet
           if (!data.sessions.some(s => s.messages.length > 0)) return
-          result = await ipcRenderer.invoke('chatfile:save', { chatPath: state.target.path, data })
+          result = await platform.invoke('chatfile:save', { chatPath: state.target.path, data })
         } else {
-          result = await ipcRenderer.invoke('chat:save', { pdfPath: state.target.path, data })
+          result = await platform.invoke('chat:save', { pdfPath: state.target.path, data })
         }
         if (!result?.success) commit('SET_NOTICE', `Could not save the chat: ${result?.error || 'unknown error'}`)
       },
@@ -420,10 +420,10 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
       // Save As for a standalone chat: the main process copies it (and its
       // document) and then opens the copy
       async saveAs({ state, dispatch }) {
-        if (state.target?.kind !== 'standalone' || !ipcRenderer) return null
+        if (state.target?.kind !== 'standalone' || !platform) return null
         if (state.streaming || state.generating) await dispatch('stop')
         const data = await dispatch('snapshot')
-        return ipcRenderer.invoke('chatfile:save-as', { chatPath: state.target.path, data })
+        return platform.invoke('chatfile:save-as', { chatPath: state.target.path, data })
       },
 
       newSession({ commit, getters, state }) {
@@ -660,8 +660,8 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
         if (state.streaming?.requestId !== requestId) return false
         commit('SET_STATUS', '')
 
-        if (!ipcRenderer) return fail('config', 'Chat is only available in the desktop app')
-        const started = await ipcRenderer.invoke('llm:chat-start', {
+        if (!platform) return fail('config', 'Chat is only available in the desktop app')
+        const started = await platform.invoke('llm:chat-start', {
           requestId,
           providerId,
           baseUrl: llm.baseUrls?.[providerId],
@@ -705,12 +705,12 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
       async stop({ state, dispatch }) {
         if (state.generating) {
           const { requestId } = state.generating
-          if (ipcRenderer) await ipcRenderer.invoke('llm:chat-abort', { requestId })
+          if (platform) await platform.invoke('llm:chat-abort', { requestId })
           await dispatch('finishGenerate', { requestId, error: { code: 'aborted', message: 'Stopped' } })
         }
         const streaming = state.streaming
         if (!streaming) return
-        if (ipcRenderer) await ipcRenderer.invoke('llm:chat-abort', { requestId: streaming.requestId })
+        if (platform) await platform.invoke('llm:chat-abort', { requestId: streaming.requestId })
         // Covers a stop while still reading the document (no stream yet); a
         // live stream's own error event is then ignored as stale
         await dispatch('finishStream', {
@@ -742,10 +742,10 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
 
       // Fetch (and cache in the root store) the model list of a provider
       async loadModels({ commit, rootState }, providerId) {
-        if (!ipcRenderer) return { success: false, error: 'Not running in the desktop app' }
+        if (!platform) return { success: false, error: 'Not running in the desktop app' }
         const provider = LLM_PROVIDERS[providerId]
         const baseUrl = rootState.settings.llm.baseUrls?.[providerId] ?? provider?.baseUrl
-        const result = await ipcRenderer.invoke('llm:list-models', { providerId, baseUrl })
+        const result = await platform.invoke('llm:list-models', { providerId, baseUrl })
         if (result?.success) commit('SET_LLM_MODELS', { providerId, models: result.models }, { root: true })
         return result
       },
@@ -887,7 +887,7 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
           commit('SET_NOTICE', 'Chat first: /generate turns the conversation into a document.')
           return false
         }
-        if (!ipcRenderer) return false
+        if (!platform) return false
 
         const event = {
           id: uuidv4(),
@@ -906,7 +906,7 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
           return dispatch('persist').then(() => false)
         }
 
-        const current = await ipcRenderer.invoke('doc:read', { chatPath: state.target.path })
+        const current = await platform.invoke('doc:read', { chatPath: state.target.path })
         if (!current?.success) return fail(`Could not read the document: ${current?.error || 'unknown error'}`)
         const coveredMessageId = current.exists ? session.document?.coveredMessageId || null : null
         const llm = rootState.settings.llm
@@ -920,7 +920,7 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
 
         const requestId = uuidv4()
         commit('SET_GENERATING', { requestId, sessionId: session.id, eventId: event.id, afterMessageId: event.afterMessageId })
-        const started = await ipcRenderer.invoke('llm:chat-start', {
+        const started = await platform.invoke('llm:chat-start', {
           requestId,
           providerId,
           baseUrl: llm.baseUrls?.[providerId],
@@ -964,7 +964,7 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
             failure = err.message
           }
           if (!failure) {
-            const written = await ipcRenderer.invoke('doc:write', { chatPath: state.target.path, content })
+            const written = await platform.invoke('doc:write', { chatPath: state.target.path, content })
             if (written?.success) {
               patch({ status: 'done', chars: content.length, docName: written.docPath.split(/[\\/]/).pop() })
               commit('SET_SESSION_DOCUMENT', { sessionId, document: { coveredMessageId: afterMessageId, generated: now() } })
@@ -1015,7 +1015,7 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
  * (re)loading sessions whenever a PDF is opened. Text deltas are batched so
  * the message re-renders at most every ~30 ms.
  */
-export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
+export function createChatPlugin({ platform, flushDelayMs = 30 }) {
   return (store) => {
     // A standalone chat clears the PDF; it loads its own sessions
     store.watch(
@@ -1023,7 +1023,7 @@ export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
       (document) => { if (document) store.dispatch('chat/loadForPdf', store.state.pdfPath) }
     )
 
-    if (!ipcRenderer?.on) return
+    if (!platform?.on) return
 
     let buffer = { requestId: null, content: '', reasoning: '' }
     let timer = null
@@ -1043,7 +1043,7 @@ export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
       buffer = { requestId: null, content: '', reasoning: '' }
     }
 
-    ipcRenderer.on('llm:chat-delta', (event, { requestId, content, reasoning }) => {
+    platform.on('llm:chat-delta', ({ requestId, content, reasoning }) => {
       const generating = store.state.chat.generating
       if (generating && requestId === generating.requestId) {
         const docEvent = store.getters['chat/activeSession']?.docEvents?.find(e => e.id === generating.eventId)
@@ -1066,7 +1066,7 @@ export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
     })
 
     // Tool steps, preamble resets and notices from the agent loop
-    ipcRenderer.on('llm:chat-activity', (event, { requestId, type, step, message }) => {
+    platform.on('llm:chat-activity', ({ requestId, type, step, message }) => {
       const streaming = store.state.chat.streaming
       if (!streaming || requestId !== streaming.requestId) return
       flush()
@@ -1076,7 +1076,7 @@ export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
       else if (type === 'notice') store.commit('chat/ADD_MESSAGE_NOTICE', { ...target, notice: message })
     })
 
-    ipcRenderer.on('llm:chat-done', (event, { requestId, ...result }) => {
+    platform.on('llm:chat-done', ({ requestId, ...result }) => {
       if (requestId === store.state.chat.generating?.requestId) {
         store.dispatch('chat/finishGenerate', { requestId, result })
         return
@@ -1085,7 +1085,7 @@ export function createChatPlugin({ ipcRenderer, flushDelayMs = 30 }) {
       store.dispatch('chat/finishStream', { requestId, result })
     })
 
-    ipcRenderer.on('llm:chat-error', (event, { requestId, code, message }) => {
+    platform.on('llm:chat-error', ({ requestId, code, message }) => {
       if (requestId === store.state.chat.generating?.requestId) {
         store.dispatch('chat/finishGenerate', { requestId, error: { code, message } })
         return

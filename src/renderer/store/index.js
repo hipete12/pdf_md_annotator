@@ -8,14 +8,8 @@ import {
 import { createChatModule, createChatPlugin } from './chat'
 import { createSearchModule } from './search'
 import { normalizeColor, planHighlight, sanitizeHighlights } from '../utils/highlights'
+import defaultPlatform from '../platform'
 
-// Safely get ipcRenderer - may not be available in browser context
-let defaultIpcRenderer = null
-try {
-  defaultIpcRenderer = require('electron').ipcRenderer
-} catch (e) {
-  console.warn('Running outside Electron context')
-}
 
 // Plain deep copy for annotation snapshots kept in the undo/redo history
 const clone = (value) => JSON.parse(JSON.stringify(value))
@@ -64,10 +58,10 @@ function releasePdfDocuments(state) {
 }
 
 /**
- * Create a new store instance. Tests pass a fake ipcRenderer; the app uses the
- * default store exported below.
+ * Create a new store instance. Tests pass a mock platform (see
+ * platform/mock.js); the app uses the default store exported below.
  */
-export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageImage, autoSaveDelayMs } = {}) {
+export function createAppStore({ platform = defaultPlatform, renderPageImage, autoSaveDelayMs } = {}) {
   // Inactivity auto-save timer (per store instance)
   let autoSaveTimer = null
   const clearAutoSaveTimer = () => {
@@ -79,11 +73,11 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
 
   return createStore({
     modules: {
-      chat: createChatModule({ ipcRenderer, ...(renderPageImage ? { renderPageImage } : {}) }),
+      chat: createChatModule({ platform, ...(renderPageImage ? { renderPageImage } : {}) }),
       search: createSearchModule()
     },
     
-    plugins: [createChatPlugin({ ipcRenderer })],
+    plugins: [createChatPlugin({ platform })],
     
     state: () => ({
       // What the window shows: null (welcome screen), 'pdf' or 'chat'
@@ -582,9 +576,9 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
 
     actions: {
       async loadSettings({ commit }) {
-        if (!ipcRenderer) return
+        if (!platform) return
         try {
-          const settings = await ipcRenderer.invoke('get-settings')
+          const settings = await platform.invoke('get-settings')
           commit('HYDRATE_SETTINGS', settings)
         } catch (err) {
           console.error('Failed to load settings:', err)
@@ -592,10 +586,10 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
       },
     
       async saveSettings({ state }) {
-        if (!ipcRenderer) return
+        if (!platform) return
         try {
           // state.settings is a reactive Proxy, which IPC cannot clone
-          await ipcRenderer.invoke('set-settings', clone(state.settings))
+          await platform.invoke('set-settings', clone(state.settings))
         } catch (err) {
           console.error('Failed to save settings:', err)
         }
@@ -622,19 +616,19 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
       },
     
       async savePdfmark({ state, commit }, { commit: commitFile = true } = {}) {
-        if (!state.pdfPath || !ipcRenderer) return
+        if (!state.pdfPath || !platform) return
         if (commitFile) clearAutoSaveTimer()
       
         const data = snapshotPdfmark(state, commit)
       
         try {
-          await ipcRenderer.invoke('save-pdfmark', {
+          await platform.invoke('save-pdfmark', {
             pdfPath: state.pdfPath,
             data
           })
         
           if (commitFile) {
-            await ipcRenderer.invoke('commit-pdfmark', {
+            await platform.invoke('commit-pdfmark', {
               pdfPath: state.pdfPath
             })
             commit('MARK_CLEAN')
@@ -648,12 +642,12 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
       // there, writes the matching .pdfmark and reopens the app on the copy.
       // Resolves to the IPC result ({ success, cancelled, pdfPath, error }).
       async savePdfmarkAs({ state, commit }) {
-        if (!state.pdfPath || !ipcRenderer) return null
+        if (!state.pdfPath || !platform) return null
       
         const data = snapshotPdfmark(state, commit)
       
         try {
-          const result = await ipcRenderer.invoke('save-pdf-as', {
+          const result = await platform.invoke('save-pdf-as', {
             sourcePdfPath: state.pdfPath,
             data
           })
@@ -682,7 +676,7 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
         if (state.pdfPath && state.isDirty) await dispatch('savePdfmark', { commit: false })
         commit('SHOW_STANDALONE', null)
         commit('chat/RESET')
-        if (ipcRenderer) await ipcRenderer.invoke('window:reset-title')
+        if (platform) await platform.invoke('window:reset-title')
       },
     
       loadPdfmark({ commit }, data) {

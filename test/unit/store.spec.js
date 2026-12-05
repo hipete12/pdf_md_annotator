@@ -7,22 +7,12 @@ import { normalizeAutoSaveDelay } from '../../src/common/constants'
 import {
   DEFAULT_STANDALONE_SYSTEM_TEMPLATE, DEFAULT_SYSTEM_TEMPLATE, PREVIOUS_STANDALONE_SYSTEM_TEMPLATES, PREVIOUS_SYSTEM_TEMPLATES
 } from '../../src/common/llm'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
-// Records every ipcRenderer.invoke call so save behaviour can be asserted
-const createMockIpc = () => {
-  const calls = []
-  return {
-    calls,
-    invoke: (channel, payload) => {
-      calls.push({ channel, payload })
-      return Promise.resolve({ success: true })
-    },
-    on: () => {},
-    removeListener: () => {}
-  }
-}
+// Records every invoke call so save behaviour can be asserted
+const createMockIpc = () => createMockPlatform()
 
-const createTestStore = (ipcRenderer = createMockIpc()) => createAppStore({ ipcRenderer })
+const createTestStore = (platform = createMockIpc()) => createAppStore({ platform })
 
 
 describe('Vuex Store', () => {
@@ -589,7 +579,7 @@ describe('Inactivity auto-save', () => {
 
   it('commits .pdfmark and clears dirty state after inactivity when enabled', async () => {
     const ipc = createMockIpc()
-    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 30 })
+    const store = createAppStore({ platform: ipc, autoSaveDelayMs: 30 })
     store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
     store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })
     expect(store.state.isDirty).to.equal(true)
@@ -602,7 +592,7 @@ describe('Inactivity auto-save', () => {
 
   it('resets the countdown when another edit arrives before inactivity expires', async () => {
     const ipc = createMockIpc()
-    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 45 })
+    const store = createAppStore({ platform: ipc, autoSaveDelayMs: 45 })
     store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
     store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })
     const id = store.state.annotations[1][0].id
@@ -620,7 +610,7 @@ describe('Inactivity auto-save', () => {
 
   it('does not auto-save when disabled', async () => {
     const ipc = createMockIpc()
-    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 25 })
+    const store = createAppStore({ platform: ipc, autoSaveDelayMs: 25 })
     store.commit('SET_SETTING', { path: 'autoSave.enabled', value: false })
     store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
     store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })

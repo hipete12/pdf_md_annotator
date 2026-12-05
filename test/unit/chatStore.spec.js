@@ -3,27 +3,12 @@
  */
 import { createAppStore } from '../../src/renderer/store'
 import { sanitizeSessions } from '../../src/renderer/store/chat'
+import { createMockPlatform } from '../../src/renderer/platform/mock'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 
-// Fake ipcRenderer: scripted invoke handlers + ability to emit main->renderer events
-function createFakeIpc(handlers = {}) {
-  const listeners = {}
-  const calls = []
-  return {
-    calls,
-    handlers,
-    invoke: async (channel, payload) => {
-      calls.push({ channel, payload })
-      const handler = handlers[channel]
-      return handler ? handler(payload) : { success: true }
-    },
-    on: (channel, fn) => { (listeners[channel] = listeners[channel] || []).push(fn) },
-    removeListener: () => {},
-    emit: (channel, payload) => (listeners[channel] || []).forEach(fn => fn({}, payload)),
-    lastCall: (channel) => [...calls].reverse().find(c => c.channel === channel)
-  }
-}
+// Mock platform: scripted invoke handlers + emit() for main -> renderer events
+const createFakeIpc = createMockPlatform
 
 const fakePdf = (texts) => ({
   numPages: texts.length,
@@ -35,7 +20,7 @@ async function setup({ savedChat = null, texts = ['Page one text', 'Page two tex
     'chat:load': () => ({ success: true, data: savedChat }),
     'llm:chat-start': () => ({ started: true })
   })
-  const store = createAppStore({ ipcRenderer: ipc })
+  const store = createAppStore({ platform: ipc })
   store.commit('HYDRATE_SETTINGS', {
     llm: { provider: 'custom', baseUrls: { custom: 'http://fake/v1' }, models: { custom: 'test-model' } }
   })
@@ -520,7 +505,7 @@ describe('Context chips', () => {
 
 describe('Page navigation state', () => {
   it('scroll requests always change (nonce) and reset with a new document', () => {
-    const store = createAppStore({ ipcRenderer: createFakeIpc() })
+    const store = createAppStore({ platform: createFakeIpc() })
     store.commit('REQUEST_PAGE_SCROLL', 3)
     store.commit('REQUEST_PAGE_SCROLL', 3)
     expect(store.state.scrollRequest).to.deep.equal({ pageId: 3, nonce: 2 })
@@ -534,7 +519,7 @@ describe('Page navigation state', () => {
 describe('Standalone chats', () => {
   async function setupStandalone({ data = null } = {}) {
     const ipc = createFakeIpc({ 'llm:chat-start': () => ({ started: true }) })
-    const store = createAppStore({ ipcRenderer: ipc })
+    const store = createAppStore({ platform: ipc })
     store.commit('HYDRATE_SETTINGS', {
       llm: { provider: 'custom', baseUrls: { custom: 'http://fake/v1' }, models: { custom: 'test-model' } }
     })
@@ -667,7 +652,7 @@ describe('/generate', () => {
       'doc:read': () => ({ success: true, exists: files.doc !== null, content: files.doc || '' }),
       'doc:write': ({ content }) => { files.doc = content; return { success: true, docPath: '/chats/untitled1.qmd' } }
     })
-    const store = createAppStore({ ipcRenderer: ipc })
+    const store = createAppStore({ platform: ipc })
     store.commit('HYDRATE_SETTINGS', {
       llm: { provider: 'custom', baseUrls: { custom: 'http://fake/v1' }, models: { custom: 'test-model' } }
     })
@@ -732,7 +717,7 @@ describe('/generate', () => {
 
   it('needs a conversation first, and is limited to standalone chats', async () => {
     const ipc = createFakeIpc({ 'llm:chat-start': () => ({ started: true }) })
-    const store = createAppStore({ ipcRenderer: ipc })
+    const store = createAppStore({ platform: ipc })
     store.commit('HYDRATE_SETTINGS', { llm: { provider: 'custom', models: { custom: 'm' } } })
     await store.dispatch('openStandaloneChat', { chatPath: '/chats/untitled1.chat', data: null })
     await store.dispatch('chat/runCommand', '/generate')
