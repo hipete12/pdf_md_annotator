@@ -53,9 +53,8 @@
       <div
         v-if="message.content"
         class="chat-bubble"
-      >
-        {{ message.content }}
-      </div>
+        v-html="renderedUser"
+      />
       <div
         v-if="message.images && message.images.length"
         class="chat-images-note"
@@ -249,7 +248,7 @@
 <script>
 import { computed, ref } from 'vue'
 import { useStore } from 'vuex'
-import { renderMarkdown } from '../../utils/markdown'
+import { renderMarkdown, renderUserMessage } from '../../utils/markdown'
 import ChatEditBox from './ChatEditBox.vue'
 import ChatToolSteps from './ChatToolSteps.vue'
 import { contextClass, contextKindLabel, contextLocation } from '../../utils/contextChips'
@@ -290,6 +289,11 @@ export default {
       latexMacros: store.getters.latexMacros
     }))
 
+    // User messages keep plain text verbatim while rendering LaTeX ($...$ / $$...$$)
+    const renderedUser = computed(() => renderUserMessage(props.message.content, {
+      latexMacros: store.getters.latexMacros
+    }))
+
     const copy = async () => {
       const text = props.message.content
       if (clipboard) clipboard.writeText(text)
@@ -298,7 +302,7 @@ export default {
       setTimeout(() => { copied.value = false }, 1200)
     }
 
-    return { rendered, copied, copy, confirmingDelete, contextClass, contextKindLabel, contextLocation, formatModelLabel }
+    return { rendered, renderedUser, copied, copy, confirmingDelete, contextClass, contextKindLabel, contextLocation, formatModelLabel }
   }
 }
 </script>
@@ -325,6 +329,21 @@ export default {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.chat-bubble :deep(.math-block) {
+  margin: 4px 0;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.chat-bubble :deep(.katex-display) {
+  margin: 0;
+}
+
+.chat-bubble :deep(.math-error) {
+  color: #fecaca;
+  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
 }
 
 .chat-message-contexts {

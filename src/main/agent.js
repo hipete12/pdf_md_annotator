@@ -12,6 +12,7 @@
  */
 const { streamChat, LlmError } = require('./llm')
 const { TOOL_DEFINITIONS, executeTool, describeCall } = require('./webTools')
+const { mergeUsage } = require('../common/llm')
 
 const FINAL_ANSWER_NUDGE = 'You have used all available tool calls. Do not call any more tools. ' +
   'Write your final answer now, based on what you found; say clearly if something could not be verified.'
@@ -38,6 +39,8 @@ async function runAgent({ chat, messages, webTools, maxSteps = 6, toolOptions = 
   let toolsUsed = false
   let toolSteps = 0
   let nudged = false
+  let totalUsage = null
+  let totalCost = null
   const emit = (event) => onEvent?.(event)
 
   for (;;) {
@@ -62,6 +65,11 @@ async function runAgent({ chat, messages, webTools, maxSteps = 6, toolOptions = 
         continue
       }
       throw err
+    }
+
+    if (result.usage) totalUsage = mergeUsage(totalUsage, result.usage)
+    if (typeof result.cost === 'number' && Number.isFinite(result.cost) && result.cost >= 0) {
+      totalCost = (totalCost ?? 0) + result.cost
     }
 
     if (!finalRound && result.toolCalls.length) {
@@ -102,7 +110,7 @@ async function runAgent({ chat, messages, webTools, maxSteps = 6, toolOptions = 
       }
       throw new LlmError({ code: 'empty', message: 'The model did not return an answer' })
     }
-    return { ...result, toolSteps }
+    return { ...result, usage: totalUsage, cost: totalCost, toolSteps }
   }
 }
 

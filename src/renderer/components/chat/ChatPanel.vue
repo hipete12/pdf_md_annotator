@@ -443,82 +443,81 @@
         class="chat-input-wrap"
         :class="{ disabled: !hasModel }"
       >
-        <textarea
+        <ChatLatexInput
           ref="input"
           v-model="draft"
-          class="chat-input"
-          rows="1"
           :placeholder="!hasModel ? 'Choose a model below or in Settings' : standalone ? 'Ask anything…  (/ for commands)' : 'Ask about this document…'"
           :disabled="!hasModel"
-          @input="autoGrow"
           @keydown="onComposerKeydown"
           @paste="onComposerPaste"
         />
-        <button
-          v-if="hasModel && modelTools !== false"
-          class="chat-vision-toggle chat-web-toggle"
-          :class="{ on: webEnabled }"
-          :title="webTitle"
-          :aria-pressed="webEnabled"
-          @click="toggleWeb"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><circle
-            cx="8"
-            cy="8"
-            r="5.5"
-          /><path d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11" /></svg>
-        </button>
-        <button
-          v-if="hasModel && modelVision !== false && !standalone"
-          class="chat-vision-toggle"
-          :class="{ on: imagesEnabled, unknown: modelVision === null }"
-          :title="visionTitle"
-          :aria-pressed="imagesEnabled"
-          @click="toggleImages"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><rect
-            x="2.5"
-            y="3.5"
-            width="11"
-            height="9"
-            rx="1"
-          /><path d="M2.5 10.5l3-3 3 3 2-2 3 3" /></svg>
-        </button>
-        <button
-          v-if="isStreaming"
-          class="chat-send stop"
-          title="Stop generating"
-          @click="stop"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><rect
-            x="4.5"
-            y="4.5"
-            width="7"
-            height="7"
-            rx="1"
-          /></svg>
-        </button>
-        <button
-          v-else
-          class="chat-send"
-          title="Send (Enter)"
-          :disabled="!canSend"
-          @click="send()"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" /></svg>
-        </button>
+        <div class="chat-input-actions">
+          <button
+            v-if="hasModel && modelTools !== false"
+            class="chat-vision-toggle chat-web-toggle"
+            :class="{ on: webEnabled }"
+            :title="webTitle"
+            :aria-pressed="webEnabled"
+            @click="toggleWeb"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><circle
+              cx="8"
+              cy="8"
+              r="5.5"
+            /><path d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11" /></svg>
+          </button>
+          <button
+            v-if="hasModel && modelVision !== false && !standalone"
+            class="chat-vision-toggle"
+            :class="{ on: imagesEnabled, unknown: modelVision === null }"
+            :title="visionTitle"
+            :aria-pressed="imagesEnabled"
+            @click="toggleImages"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><rect
+              x="2.5"
+              y="3.5"
+              width="11"
+              height="9"
+              rx="1"
+            /><path d="M2.5 10.5l3-3 3 3 2-2 3 3" /></svg>
+          </button>
+          <button
+            v-if="isStreaming"
+            class="chat-send stop"
+            title="Stop generating"
+            @click="stop"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><rect
+              x="4.5"
+              y="4.5"
+              width="7"
+              height="7"
+              rx="1"
+            /></svg>
+          </button>
+          <button
+            v-else
+            class="chat-send"
+            title="Send (Enter)"
+            :disabled="!canSend"
+            @click="send()"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" /></svg>
+          </button>
+        </div>
       </div>
       <div class="chat-meta">
         <ChatModelPicker :disabled="isStreaming" />
@@ -533,6 +532,13 @@
           :title="tokenTitle"
         >
           ~{{ formatTokens(lastRequest.estimatedTokens) }}{{ contextLength ? ` / ${formatTokens(contextLength)}` : '' }} tokens{{ lastRequest.images ? ` + ${lastRequest.images} img` : '' }}{{ lastRequest.truncated ? ' · partial document' : '' }}
+        </span>
+        <span
+          v-if="!status && sessionCost !== null"
+          class="chat-cost"
+          :title="costTitle"
+        >
+          {{ lastRequest ? '· ' : '' }}{{ formatCost(sessionCost) }}
         </span>
         <span class="chat-hint">Shift+Enter for a new line</span>
       </div>
@@ -565,13 +571,14 @@ import ChatSessionList from './ChatSessionList.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
 import ChatBranchMap from './ChatBranchMap.vue'
 import ChatDocEvent from './ChatDocEvent.vue'
+import ChatLatexInput from './ChatLatexInput.vue'
 import { listCommands, parseCommand } from '../../../common/docGen'
+import { formatCost } from '../../../common/llm'
 import { describePageRanges } from '../../utils/chatPrompt'
 import { contextClass, contextKindLabel, contextLocation, rangeToText } from '../../utils/contextChips'
 import { applyChatZoomAction, normalizeChatZoom } from '../../utils/chatZoom'
 import { imageFilesFrom, prepareImage } from '../../utils/chatImages'
 import { usesCustomTitleBar } from '../../../common/menuModel'
-import { fitTextarea } from '../../utils/fitTextarea'
 
 const MIN_WIDTH = 300
 const DEFAULT_WIDTH = 420
@@ -579,7 +586,7 @@ const DEFAULT_WIDTH = 420
 export default {
   name: 'ChatPanel',
 
-  components: { ChatMessage, ChatSessionList, ChatModelPicker, ChatBranchMap, ChatDocEvent },
+  components: { ChatMessage, ChatSessionList, ChatModelPicker, ChatBranchMap, ChatDocEvent, ChatLatexInput },
 
   props: {
     // Standalone chat (no PDF): fills the window, one session per file
@@ -611,6 +618,8 @@ export default {
     const status = computed(() => chat.value.status)
     const notice = computed(() => chat.value.notice)
     const lastRequest = computed(() => chat.value.lastRequest)
+    const sessionCost = computed(() => store.getters['chat/sessionCost'])
+    const lastReplyCost = computed(() => store.getters['chat/lastReplyCost'])
 
     // Session's own model if chosen, else the default from Settings
     const modelId = computed(() => store.getters['chat/sessionModel'].model)
@@ -699,7 +708,6 @@ export default {
     // The popped-out chat's document, for selections in replies there
     let ownDocument = null
     onMounted(() => {
-      autoGrow()
       const doc = panel.value?.ownerDocument
       if (doc && doc !== document) {
         ownDocument = doc
@@ -715,6 +723,26 @@ export default {
       return null
     }
 
+    const NOTE_CONTEXT_DEBOUNCE_MS = 1000
+    let noteContextTimer = null
+    let lastNoteId = null
+
+    const offerNoteContext = (noteId, content) => {
+      const text = String(content || '').trim()
+      if (!text || attachedContexts.value.some(c => c.noteId === noteId)) return
+      const pageId = findNotePage(noteId)
+      store.dispatch('chat/setPendingContext', { kind: 'note', noteId, page: displayPage(pageId), pageId, text })
+    }
+
+    const flushPendingNoteContext = () => {
+      if (!noteContextTimer) return
+      clearTimeout(noteContextTimer)
+      noteContextTimer = null
+      const id = store.state.selectedAnnotation
+      const note = id ? store.getters.annotationById(id) : null
+      if (note) offerNoteContext(id, note.content)
+    }
+
     watch(
       () => {
         const id = store.state.selectedAnnotation
@@ -722,12 +750,25 @@ export default {
         return note ? `${id}\u0000${note.content}` : null
       },
       (key) => {
-        if (!key) return
+        clearTimeout(noteContextTimer)
+        noteContextTimer = null
+        if (!key) {
+          lastNoteId = null
+          return
+        }
         const [noteId, content] = key.split('\u0000')
-        const text = content.trim()
-        if (!text || attachedContexts.value.some(c => c.noteId === noteId)) return
-        const pageId = findNotePage(noteId)
-        store.dispatch('chat/setPendingContext', { kind: 'note', noteId, page: displayPage(pageId), pageId, text })
+        const switchedNote = noteId !== lastNoteId
+        lastNoteId = noteId
+        if (switchedNote) {
+          // Selecting an existing note offers it immediately
+          offerNoteContext(noteId, content)
+          return
+        }
+        // While typing inside the same note, wait 1s of no typing before updating the chip
+        noteContextTimer = setTimeout(() => {
+          noteContextTimer = null
+          offerNoteContext(noteId, content)
+        }, NOTE_CONTEXT_DEBOUNCE_MS)
       },
       // Also when the panel opens with a note already selected (Ctrl+L)
       { immediate: true }
@@ -742,6 +783,7 @@ export default {
     // without waiting for the selection delay, and attach it
     const attachSelectionNow = () => {
       clearTimeout(selectionTimer)
+      flushPendingNoteContext()
       // A reply selected in the popped-out window wins over the PDF selection
       const ownSelection = ownDocument?.getSelection()
       captureSelection(ownSelection && !ownSelection.isCollapsed ? ownDocument : document)
@@ -823,9 +865,6 @@ export default {
     const chatPath = computed(() => store.state.chatPath)
 
     // --- Sending -----------------------------------------------------------
-    // Up to the CSS max-height (see fitTextarea: zoom-safe, no stray scrollbar)
-    const autoGrow = () => fitTextarea(input.value)
-
     // --- Slash commands (standalone chats) ----------------------------------
     const commandIndex = ref(0)
     const commandsDismissed = ref(false)
@@ -862,7 +901,6 @@ export default {
         if (text === undefined) {
           draft.value = ''
           await nextTick()
-          autoGrow()
         }
         await runCommandText(content)
         return
@@ -874,7 +912,6 @@ export default {
       if (text === undefined) {
         draft.value = ''
         await nextTick()
-        autoGrow()
       }
       stickToBottom.value = true
       await store.dispatch('chat/sendMessage', { text: content })
@@ -1056,12 +1093,6 @@ export default {
 
     // Keep the newest message in view as the text grows or shrinks
     watch(zoom, () => { if (stickToBottom.value) scrollToBottom() })
-    // The message box is sized while typing; size it again when its width
-    // changes (zoom, full screen)
-    watch([zoom, fullscreen], async () => {
-      await nextTick()
-      autoGrow()
-    })
 
     // --- Full screen / own window --------------------------------------------
     const toggleFullscreen = () => store.dispatch('chat/setFullscreen', !fullscreen.value)
@@ -1119,6 +1150,7 @@ export default {
       window.removeEventListener('chat:zoom', onZoom)
       clearTimeout(zoomIndicatorTimer)
       clearTimeout(selectionTimer)
+      clearTimeout(noteContextTimer)
       window.removeEventListener('resize', onWindowResize)
       if (resizing.value) stopResize()
     })
@@ -1147,6 +1179,15 @@ export default {
         ? ' This is more than the model\'s context window: lower the document text budget in Settings or start a new session.'
         : tokenLevel.value === 'near' ? ' This is close to the model\'s context window.' : ''
       return `Estimated text size of the last request (images not counted). ${pages}${limit}`
+    })
+
+    const costTitle = computed(() => {
+      if (sessionCost.value === null) return ''
+      const total = formatCost(sessionCost.value)
+      if (lastReplyCost.value !== null && lastReplyCost.value !== sessionCost.value) {
+        return `Session cost: ${total} (last reply: ${formatCost(lastReplyCost.value)})`
+      }
+      return `Session cost: ${total}`
     })
 
     scrollToBottom()
@@ -1217,7 +1258,6 @@ export default {
       suggestions,
       width,
       resizing,
-      autoGrow,
       send,
       stop,
       retry,
@@ -1232,6 +1272,9 @@ export default {
       startResize,
       resetWidth,
       formatTokens,
+      formatCost,
+      sessionCost,
+      costTitle,
       tokenTitle,
       tokenLevel,
       contextLength
@@ -1788,9 +1831,9 @@ export default {
 
 .chat-input-wrap {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  padding: 6px 6px 6px 10px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px 6px 10px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
   background: var(--annotation-bg);
@@ -1804,41 +1847,30 @@ export default {
   opacity: 0.6;
 }
 
-.chat-input {
-  flex: 1;
-  min-width: 0;
-  min-height: 24px;
-  max-height: 200px;
-  padding: 3px 0;
-  border: none;
-  outline: none;
-  resize: none;
-  background: transparent;
-  color: var(--text-color);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-/* One line, cut with an ellipsis, so a narrow composer shows no scrollbar */
-.chat-input::placeholder {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .chat-vision-toggle {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 6px;
   background: none;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.chat-vision-toggle svg,
+.chat-send svg {
+  width: 14px;
+  height: 14px;
 }
 
 .chat-vision-toggle:hover {
@@ -1859,13 +1891,14 @@ export default {
 
 .chat-send {
   flex: none;
-  width: 30px;
-  height: 30px;
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--primary-color);
   color: #fff;
   cursor: pointer;
@@ -1915,6 +1948,11 @@ export default {
 .chat-tokens.over {
   color: var(--danger-color);
   font-weight: 600;
+}
+
+.chat-cost {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-hint {

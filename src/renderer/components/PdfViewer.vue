@@ -80,6 +80,7 @@ import AnnotationBox from './AnnotationBox.vue'
 import HighlightMenu from './HighlightMenu.vue'
 import { highlightAt, mergeLineRects, overlappingHighlights } from '../utils/highlights'
 import { highlightTextDivs, restoreTextDivs } from '../utils/pdfSearch'
+import { computeViewPage } from '../utils/pdfNavigation'
 
 const MAX_CANVAS_SIZE = 16384
 const PAGE_GAP = 20
@@ -142,6 +143,14 @@ export default {
     let resizeTimeout = null
     let rasterCommitTimeout = null
     let textScaleUpdateTimeout = null
+    let programmaticScrollTarget = null
+    let programmaticScrollTimer = null
+
+    const clearProgrammaticScroll = () => {
+      programmaticScrollTarget = null
+      clearTimeout(programmaticScrollTimer)
+      programmaticScrollTimer = null
+    }
     
     const setCanvasRef = (el, pageNum) => {
       if (el) {
@@ -262,28 +271,39 @@ export default {
       const windowTop = viewportTop - overscan
       const windowBottom = viewportBottom + overscan
       
+      const paddingTop = parseFloat(getComputedStyle(container).paddingTop) || 0
       const offsets = new Map()
-      let offset = 0
+      let offset = paddingTop
       for (const pageNum of orderedPages.value) {
         offsets.set(pageNum, offset)
         const metric = pageMetrics.get(pageNum)
-        const height = (metric ? metric.height : estimatedHeight) * displayScale.value
+        const height = Math.floor((metric ? metric.height : estimatedHeight) * displayScale.value)
         offset += height + PAGE_GAP
       }
 
       // Page under the middle of the viewport ("the page being read")
-      const viewportMiddle = (viewportTop + viewportBottom) / 2
-      let middlePage = orderedPages.value[0]
-      for (const pageNum of orderedPages.value) {
-        if (offsets.get(pageNum) <= viewportMiddle) middlePage = pageNum
-        else break
+      const middlePage = computeViewPage({
+        orderedPages: orderedPages.value,
+        offsets,
+        viewportTop,
+        viewportHeight: container.clientHeight
+      })
+      if (programmaticScrollTarget !== null) {
+        if (middlePage === programmaticScrollTarget) {
+          clearProgrammaticScroll()
+        } else {
+          clearTimeout(programmaticScrollTimer)
+          programmaticScrollTimer = setTimeout(clearProgrammaticScroll, 400)
+        }
       }
-      if (store.state.viewPage !== middlePage) store.commit('SET_VIEW_PAGE', middlePage)
+      if (programmaticScrollTarget === null && middlePage != null && store.state.viewPage !== middlePage) {
+        store.commit('SET_VIEW_PAGE', middlePage)
+      }
 
       return orderedPages.value.filter(pageNum => {
         const top = offsets.get(pageNum)
         const metric = pageMetrics.get(pageNum)
-        const height = (metric ? metric.height : estimatedHeight) * displayScale.value
+        const height = Math.floor((metric ? metric.height : estimatedHeight) * displayScale.value)
         const bottom = top + height
         return bottom >= windowTop && top <= windowBottom
       })
@@ -904,6 +924,8 @@ export default {
         const zoomChange = delta * zoomSpeed
         const newScale = Math.max(0.25, Math.min(4, displayScale.value + zoomChange))
         store.commit('SET_SCALE', newScale)
+      } else if (programmaticScrollTarget !== null) {
+        clearProgrammaticScroll()
       }
     }
     
@@ -937,6 +959,10 @@ export default {
     const scrollToPage = (pageNum) => {
       const pageWrapper = viewerContainer.value?.querySelector(`[data-page="${pageNum}"]`)
       if (pageWrapper) {
+        programmaticScrollTarget = pageNum
+        clearTimeout(programmaticScrollTimer)
+        programmaticScrollTimer = setTimeout(clearProgrammaticScroll, 400)
+        if (store.state.viewPage !== pageNum) store.commit('SET_VIEW_PAGE', pageNum)
         pageWrapper.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
     }
@@ -1025,15 +1051,18 @@ export default {
       scheduleRenderWindow()
     })
     
-    watch(currentPage, (newPage) => {
-      scrollToPage(newPage)
-    })
-    
-    // Explicit navigation requests (e.g. clicking a chat context) scroll even
-    // when the target equals currentPage, which does not follow scrolling
-    watch(() => store.state.scrollRequest, (request) => {
-      if (request) scrollToPage(request.pageId)
-    })
+    // Navigate on explicit scroll requests (toolbar, sidebar, chat context)
+    // or direct currentPage mutations, deduplicated when both fire in one tick.
+    watch(
+      () => [currentPage.value, store.state.scrollRequest?.nonce],
+      ([page, nonce], [oldPage, oldNonce] = []) => {
+        if (nonce !== oldNonce && store.state.scrollRequest) {
+          scrollToPage(store.state.scrollRequest.pageId)
+        } else if (page !== oldPage) {
+          scrollToPage(page)
+        }
+      }
+    )
     
     watch(selectedAnnotation, () => {
       // Ensure selected annotation stays mounted if its page leaves the window
@@ -1054,6 +1083,7 @@ export default {
       window.addEventListener('resize', handleResize)
       if (viewerContainer.value) {
         viewerContainer.value.addEventListener('wheel', handleWheel, { passive: false })
+        viewerContainer.value.addEventListener('pointerdown', clearProgrammaticScroll)
       }
       
       if (pdfDocument.value) {
@@ -1076,7 +1106,9 @@ export default {
       window.removeEventListener('resize', handleResize)
       if (viewerContainer.value) {
         viewerContainer.value.removeEventListener('wheel', handleWheel)
+        viewerContainer.value.removeEventListener('pointerdown', clearProgrammaticScroll)
       }
+      clearProgrammaticScroll()
       clearTimeout(resizeTimeout)
       clearTimeout(rasterCommitTimeout)
       clearTimeout(textScaleUpdateTimeout)
