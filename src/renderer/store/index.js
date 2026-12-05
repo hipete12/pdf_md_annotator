@@ -1,7 +1,7 @@
 import { createStore } from 'vuex'
 import { markRaw } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { createDefaultSettings, mergeSettings, pickSettings } from '../../common/constants'
+import { createDefaultSettings, mergeSettings, normalizeAutoSaveDelay, pickSettings } from '../../common/constants'
 import {
   DEFAULT_STANDALONE_SYSTEM_TEMPLATE, DEFAULT_SYSTEM_TEMPLATE, PREVIOUS_STANDALONE_SYSTEM_TEMPLATES, PREVIOUS_SYSTEM_TEMPLATES
 } from '../../common/llm'
@@ -19,15 +19,6 @@ try {
 
 // Plain deep copy for annotation snapshots kept in the undo/redo history
 const clone = (value) => JSON.parse(JSON.stringify(value))
-
-// Debounce helper for auto-save
-function debounce(fn, delay) {
-  let timeoutId
-  return function (...args) {
-    clearTimeout(timeoutId)
-    timeoutId = setTimeout(() => fn.apply(this, args), delay)
-  }
-}
 
 /**
  * Build the JSON-serializable .pdfmark contents for the current state
@@ -76,13 +67,15 @@ function releasePdfDocuments(state) {
  * Create a new store instance. Tests pass a fake ipcRenderer; the app uses the
  * default store exported below.
  */
-export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageImage } = {}) {
-  // Auto-save (debounced per store instance)
-  const debouncedAutoSave = debounce(async function({ state, dispatch }) {
-    if (state.pdfPath && state.isDirty) {
-      await dispatch('savePdfmark', { commit: false })
+export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageImage, autoSaveDelayMs } = {}) {
+  // Inactivity auto-save timer (per store instance)
+  let autoSaveTimer = null
+  const clearAutoSaveTimer = () => {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer)
+      autoSaveTimer = null
     }
-  }, 2000)
+  }
 
   return createStore({
     modules: {
@@ -218,6 +211,7 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
 
     mutations: {
       SET_PDF_DOCUMENT(state, { document, path }) {
+        clearAutoSaveTimer()
         releasePdfDocuments(state)
         state.mode = 'pdf'
         state.chatPath = null
@@ -242,6 +236,7 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
       // Leave the PDF (if any) and show a standalone chat, or the welcome
       // screen when chatPath is null
       SHOW_STANDALONE(state, chatPath) {
+        clearAutoSaveTimer()
         releasePdfDocuments(state)
         state.mode = chatPath ? 'chat' : null
         state.chatPath = chatPath
@@ -606,10 +601,29 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
         }
       },
     
-      autoSave: debouncedAutoSave,
+      autoSave({ state, dispatch }) {
+        clearAutoSaveTimer()
+        if (!state.settings.autoSave?.enabled) return
+        if (!state.pdfPath || !state.isDirty) return
+        const delayMs = typeof autoSaveDelayMs === 'number'
+          ? autoSaveDelayMs
+          : normalizeAutoSaveDelay(state.settings.autoSave.delaySeconds) * 1000
+        autoSaveTimer = setTimeout(async () => {
+          autoSaveTimer = null
+          if (state.settings.autoSave?.enabled && state.pdfPath && state.isDirty) {
+            await dispatch('savePdfmark', { commit: true })
+          }
+        }, delayMs)
+        if (autoSaveTimer && typeof autoSaveTimer.unref === 'function') autoSaveTimer.unref()
+      },
+
+      cancelAutoSave() {
+        clearAutoSaveTimer()
+      },
     
       async savePdfmark({ state, commit }, { commit: commitFile = true } = {}) {
         if (!state.pdfPath || !ipcRenderer) return
+        if (commitFile) clearAutoSaveTimer()
       
         const data = snapshotPdfmark(state, commit)
       
@@ -643,7 +657,10 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
             sourcePdfPath: state.pdfPath,
             data
           })
-          if (result && result.success) commit('MARK_CLEAN')
+          if (result && result.success) {
+            clearAutoSaveTimer()
+            commit('MARK_CLEAN')
+          }
           return result
         } catch (err) {
           console.error('Failed to save as:', err)
@@ -673,7 +690,7 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
         commit('CLEAR_HISTORY')
       },
     
-      createAnnotation({ commit, state, getters }, { pageIndex, x, y }) {
+      createAnnotation({ commit, dispatch, state }, { pageIndex, x, y }) {
         commit('ADD_ANNOTATION', {
           pageIndex,
           annotation: { x, y }
@@ -689,6 +706,7 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
             annotation: clone(newAnnotation)
           })
         }
+        dispatch('autoSave')
       },
     
       updateAnnotation({ commit, dispatch, getters }, { id, updates, skipUndo = false }) {
@@ -893,18 +911,20 @@ export function createAppStore({ ipcRenderer = defaultIpcRenderer, renderPageIma
         commit('SET_SELECTED_ANNOTATION', id)
       },
     
-      hideAnnotation({ commit, state }, { id, title }) {
+      hideAnnotation({ commit, dispatch }, { id, title }) {
         commit('SET_ANNOTATION_COLLAPSED_TITLE', { id, title })
         // Deselect so the annotation immediately renders in its smaller
         // collapsed form instead of remaining expanded while selected.
         commit('SET_SELECTED_ANNOTATION', null)
+        dispatch('autoSave')
       },
     
-      unhideAnnotation({ commit }, id) {
+      unhideAnnotation({ commit, dispatch }, id) {
         commit('UPDATE_ANNOTATION', {
           id,
           updates: { isCollapsed: false, collapsedTitle: '' }
         })
+        dispatch('autoSave')
       },
     
       reorderPages({ commit, dispatch }, payload) {

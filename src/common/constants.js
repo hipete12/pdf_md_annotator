@@ -52,6 +52,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // Colour of new text highlights (the last one picked)
     highlightColor: '#facc15'
   },
+  autoSave: {
+    enabled: true,
+    delaySeconds: 5
+  },
   // LLM connection. API keys are NOT settings: they are stored encrypted by
   // the main process (see src/main/secrets.js).
   llm: {
@@ -164,8 +168,22 @@ export const MIN_SCALE = 0.25
 export const MAX_SCALE = 4.0
 export const SCALE_STEP = 0.25
 
-// Auto-save delay in milliseconds
-export const AUTO_SAVE_DELAY = 2000
+// Auto-save delay limits (in seconds) and legacy ms constant
+export const MIN_AUTO_SAVE_SECONDS = 1
+export const MAX_AUTO_SAVE_SECONDS = 300
+export const DEFAULT_AUTO_SAVE_SECONDS = 5
+export const AUTO_SAVE_DELAY = DEFAULT_AUTO_SAVE_SECONDS * 1000
+
+/**
+ * Clamp an auto-save inactivity delay (in seconds) to valid bounds.
+ * @param {number|string} value
+ * @returns {number}
+ */
+export function normalizeAutoSaveDelay(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_AUTO_SAVE_SECONDS
+  return Math.max(MIN_AUTO_SAVE_SECONDS, Math.min(MAX_AUTO_SAVE_SECONDS, Math.round(n)))
+}
 
 // Supported languages for syntax highlighting
 export const PRISM_LANGUAGES = [
@@ -273,7 +291,11 @@ export default {
   MIN_SCALE,
   MAX_SCALE,
   SCALE_STEP,
+  MIN_AUTO_SAVE_SECONDS,
+  MAX_AUTO_SAVE_SECONDS,
+  DEFAULT_AUTO_SAVE_SECONDS,
   AUTO_SAVE_DELAY,
+  normalizeAutoSaveDelay,
   PRISM_LANGUAGES,
   IPC_CHANNELS,
   getPdfmarkPath,

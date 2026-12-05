@@ -3,6 +3,7 @@
  */
 
 import { createAppStore } from '../../src/renderer/store'
+import { normalizeAutoSaveDelay } from '../../src/common/constants'
 import {
   DEFAULT_STANDALONE_SYSTEM_TEMPLATE, DEFAULT_SYSTEM_TEMPLATE, PREVIOUS_STANDALONE_SYSTEM_TEMPLATES, PREVIOUS_SYSTEM_TEMPLATES
 } from '../../src/common/llm'
@@ -562,5 +563,70 @@ describe('System prompt upgrade', () => {
     const store = createTestStore()
     store.commit('HYDRATE_SETTINGS', { llm: { systemTemplate: 'My own prompt {{document}}' } })
     expect(store.state.settings.llm.systemTemplate).to.equal('My own prompt {{document}}')
+  })
+})
+
+describe('Inactivity auto-save', () => {
+  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const saveChannels = (ipc) => ipc.calls
+    .map(c => c.channel)
+    .filter(ch => ch === 'save-pdfmark' || ch === 'commit-pdfmark')
+
+  it('has autoSave defaults and clamps invalid delays', () => {
+    const store = createTestStore()
+    expect(store.state.settings.autoSave).to.deep.equal({ enabled: true, delaySeconds: 5 })
+    expect(normalizeAutoSaveDelay(0)).to.equal(1)
+    expect(normalizeAutoSaveDelay(999)).to.equal(300)
+    expect(normalizeAutoSaveDelay('abc')).to.equal(5)
+    expect(normalizeAutoSaveDelay(12.4)).to.equal(12)
+  })
+
+  it('hydrates older settings without an autoSave section using defaults', () => {
+    const store = createTestStore()
+    store.commit('HYDRATE_SETTINGS', { ui: { theme: 'dark' } })
+    expect(store.state.settings.autoSave).to.deep.equal({ enabled: true, delaySeconds: 5 })
+  })
+
+  it('commits .pdfmark and clears dirty state after inactivity when enabled', async () => {
+    const ipc = createMockIpc()
+    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 30 })
+    store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
+    store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })
+    expect(store.state.isDirty).to.equal(true)
+    expect(saveChannels(ipc)).to.have.length(0)
+
+    await wait(60)
+    expect(saveChannels(ipc)).to.deep.equal(['save-pdfmark', 'commit-pdfmark'])
+    expect(store.state.isDirty).to.equal(false)
+  })
+
+  it('resets the countdown when another edit arrives before inactivity expires', async () => {
+    const ipc = createMockIpc()
+    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 45 })
+    store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
+    store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })
+    const id = store.state.annotations[1][0].id
+
+    await wait(25)
+    store.dispatch('updateAnnotation', { id, updates: { content: 'typing' } })
+    await wait(25)
+    // Still within 45ms of the second edit
+    expect(saveChannels(ipc)).to.have.length(0)
+
+    await wait(35)
+    expect(saveChannels(ipc)).to.deep.equal(['save-pdfmark', 'commit-pdfmark'])
+    expect(store.state.isDirty).to.equal(false)
+  })
+
+  it('does not auto-save when disabled', async () => {
+    const ipc = createMockIpc()
+    const store = createAppStore({ ipcRenderer: ipc, autoSaveDelayMs: 25 })
+    store.commit('SET_SETTING', { path: 'autoSave.enabled', value: false })
+    store.commit('SET_PDF_DOCUMENT', { document: { numPages: 1 }, path: '/a.pdf' })
+    store.dispatch('createAnnotation', { pageIndex: 1, x: 10, y: 20 })
+
+    await wait(55)
+    expect(saveChannels(ipc)).to.have.length(0)
+    expect(store.state.isDirty).to.equal(true)
   })
 })

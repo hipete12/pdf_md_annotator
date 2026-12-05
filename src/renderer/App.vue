@@ -206,6 +206,22 @@ export default {
       if (searchOpen.value) store.dispatch('search/run')
     })
 
+    // Re-arm or cancel the inactivity auto-save timer when dirty state or
+    // auto-save settings change, and reset it on user activity while dirty.
+    watch(
+      () => [store.state.isDirty, settings.value?.autoSave?.enabled, settings.value?.autoSave?.delaySeconds],
+      ([dirty, enabled]) => {
+        if (dirty && enabled) store.dispatch('autoSave')
+        else store.dispatch('cancelAutoSave')
+      }
+    )
+
+    const onUserActivity = () => {
+      if (store.state.isDirty && settings.value?.autoSave?.enabled) {
+        store.dispatch('autoSave')
+      }
+    }
+
     // Native UI drawn by Electron (and the window background) follows suit
     watch(isDark, (dark) => {
       ipcRenderer?.send('theme:changed', dark ? 'dark' : 'light')
@@ -495,6 +511,9 @@ export default {
       document.addEventListener('copy', handlePdfSelectAllCopy)
       document.addEventListener('mousedown', clearPdfSelectAllMode, true)
       document.addEventListener('selectionchange', handlePdfSelectionChange)
+      // Reset the auto-save inactivity timer on user interaction
+      window.addEventListener('keydown', onUserActivity, true)
+      window.addEventListener('mousedown', onUserActivity, true)
     })
     
     onUnmounted(() => {
@@ -518,6 +537,8 @@ export default {
       }
       
       window.removeEventListener('keydown', handleGlobalKeydown)
+      window.removeEventListener('keydown', onUserActivity, true)
+      window.removeEventListener('mousedown', onUserActivity, true)
       document.removeEventListener('copy', handlePdfSelectAllCopy)
       document.removeEventListener('mousedown', clearPdfSelectAllMode, true)
       document.removeEventListener('selectionchange', handlePdfSelectionChange)
