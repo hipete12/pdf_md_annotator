@@ -983,8 +983,18 @@ export function createChatModule({ ipcRenderer, renderPageImage = defaultRenderP
         commit('SET_FULLSCREEN', Boolean(value))
       },
 
-      setPendingContext({ commit }, context) {
-        commit('SET_PENDING_CONTEXT', context ? { id: uuidv4(), ...context } : null)
+      setPendingContext({ commit, state }, context) {
+        if (!context) {
+          commit('SET_PENDING_CONTEXT', null)
+          return
+        }
+        // Keep the same id when updating the pending chip for the same note so
+        // Vue updates it in place instead of re-mounting & re-animating it.
+        const existing = state.pendingContext
+        const id = existing && context.kind === 'note' && existing.kind === 'note' && existing.noteId === context.noteId
+          ? existing.id
+          : uuidv4()
+        commit('SET_PENDING_CONTEXT', { id, ...context })
       },
 
       attachPendingContext({ commit, state }) {

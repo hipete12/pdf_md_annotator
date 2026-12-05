@@ -723,6 +723,26 @@ export default {
       return null
     }
 
+    const NOTE_CONTEXT_DEBOUNCE_MS = 1000
+    let noteContextTimer = null
+    let lastNoteId = null
+
+    const offerNoteContext = (noteId, content) => {
+      const text = String(content || '').trim()
+      if (!text || attachedContexts.value.some(c => c.noteId === noteId)) return
+      const pageId = findNotePage(noteId)
+      store.dispatch('chat/setPendingContext', { kind: 'note', noteId, page: displayPage(pageId), pageId, text })
+    }
+
+    const flushPendingNoteContext = () => {
+      if (!noteContextTimer) return
+      clearTimeout(noteContextTimer)
+      noteContextTimer = null
+      const id = store.state.selectedAnnotation
+      const note = id ? store.getters.annotationById(id) : null
+      if (note) offerNoteContext(id, note.content)
+    }
+
     watch(
       () => {
         const id = store.state.selectedAnnotation
@@ -730,12 +750,25 @@ export default {
         return note ? `${id}\u0000${note.content}` : null
       },
       (key) => {
-        if (!key) return
+        clearTimeout(noteContextTimer)
+        noteContextTimer = null
+        if (!key) {
+          lastNoteId = null
+          return
+        }
         const [noteId, content] = key.split('\u0000')
-        const text = content.trim()
-        if (!text || attachedContexts.value.some(c => c.noteId === noteId)) return
-        const pageId = findNotePage(noteId)
-        store.dispatch('chat/setPendingContext', { kind: 'note', noteId, page: displayPage(pageId), pageId, text })
+        const switchedNote = noteId !== lastNoteId
+        lastNoteId = noteId
+        if (switchedNote) {
+          // Selecting an existing note offers it immediately
+          offerNoteContext(noteId, content)
+          return
+        }
+        // While typing inside the same note, wait 1s of no typing before updating the chip
+        noteContextTimer = setTimeout(() => {
+          noteContextTimer = null
+          offerNoteContext(noteId, content)
+        }, NOTE_CONTEXT_DEBOUNCE_MS)
       },
       // Also when the panel opens with a note already selected (Ctrl+L)
       { immediate: true }
@@ -750,6 +783,7 @@ export default {
     // without waiting for the selection delay, and attach it
     const attachSelectionNow = () => {
       clearTimeout(selectionTimer)
+      flushPendingNoteContext()
       // A reply selected in the popped-out window wins over the PDF selection
       const ownSelection = ownDocument?.getSelection()
       captureSelection(ownSelection && !ownSelection.isCollapsed ? ownDocument : document)
@@ -988,16 +1022,7 @@ export default {
       store.dispatch('chat/selectSession', id)
       showSessions.value = false
       stickToBottom.value = true
-      const costTitle = computed(() => {
-      if (sessionCost.value === null) return ''
-      const total = formatCost(sessionCost.value)
-      if (lastReplyCost.value !== null && lastReplyCost.value !== sessionCost.value) {
-        return `Session cost: ${total} (last reply: ${formatCost(lastReplyCost.value)})`
-      }
-      return `Session cost: ${total}`
-    })
-
-    scrollToBottom()
+      scrollToBottom()
     }
     const renameSession = (payload) => store.dispatch('chat/renameSession', payload)
     const deleteSession = (id) => store.dispatch('chat/deleteSession', id)
@@ -1125,6 +1150,7 @@ export default {
       window.removeEventListener('chat:zoom', onZoom)
       clearTimeout(zoomIndicatorTimer)
       clearTimeout(selectionTimer)
+      clearTimeout(noteContextTimer)
       window.removeEventListener('resize', onWindowResize)
       if (resizing.value) stopResize()
     })

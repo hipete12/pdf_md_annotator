@@ -503,6 +503,19 @@ describe('Context chips', () => {
     expect(last).to.equal('<selected_context>\n[p. 1, PDF excerpt]\nPage one text\n</selected_context>')
     expect(store.getters['chat/activeSession'].title).to.equal('Selected context')
   })
+
+  it('keeps the same pending chip id when updating text for the same note', async () => {
+    const { store } = await setup()
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n1', page: 1, pageId: 1, text: 'hello' })
+    const firstId = chat(store).pendingContext.id
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n1', page: 1, pageId: 1, text: 'hello world' })
+    expect(chat(store).pendingContext.id).to.equal(firstId)
+    expect(chat(store).pendingContext.text).to.equal('hello world')
+
+    // A different note gets a fresh id
+    store.dispatch('chat/setPendingContext', { kind: 'note', noteId: 'n2', page: 1, pageId: 1, text: 'other' })
+    expect(chat(store).pendingContext.id).to.not.equal(firstId)
+  })
 })
 
 describe('Page navigation state', () => {

@@ -28,7 +28,7 @@ function startFakeLlm(respond, { models = [{ id: 'fake-model' }] } = {}) {
       }
       const chatIndex = requests.filter(r => r.url.endsWith('/chat/completions')).length - 1
       const reply = respond(body, chatIndex)
-      const { content = '', toolCalls = [], finishReason = toolCalls.length ? 'tool_calls' : 'stop' } =
+      const { content = '', toolCalls = [], finishReason = toolCalls.length ? 'tool_calls' : 'stop', usage = null } =
         typeof reply === 'string' ? { content: reply } : reply
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       for (const part of content.match(/[\s\S]{1,8}/g) || []) {
@@ -38,7 +38,7 @@ function startFakeLlm(respond, { models = [{ id: 'fake-model' }] } = {}) {
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index, id: call.id, type: 'function', function: { name: call.name, arguments: '' } }] } }] })}\n\n`)
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index, function: { arguments: JSON.stringify(call.arguments) } }] } }] })}\n\n`)
       })
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finishReason }] })}\n\n`)
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finishReason }], ...(usage ? { usage } : {}) })}\n\n`)
       res.end('data: [DONE]\n\n')
     })
   })
