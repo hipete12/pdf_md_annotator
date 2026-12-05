@@ -28,6 +28,7 @@
           class="page-input" 
           :value="currentPage" 
           @change="handlePageInput"
+          @keydown.enter.prevent="handlePageInput"
           :min="1"
           :max="pageCount"
         />
@@ -74,6 +75,7 @@
 <script>
 import { computed } from 'vue'
 import { useStore } from 'vuex'
+import { displayPageNumber, pageIdForDisplayNumber } from '../utils/pdfNavigation'
 
 export default {
   name: 'Toolbar',
@@ -88,26 +90,39 @@ export default {
     const store = useStore()
     
     const scale = computed(() => store.state.scale)
-    const currentPage = computed(() => store.state.currentPage)
-    const pageCount = computed(() => store.getters.visiblePages.length)
+    const visiblePages = computed(() => store.getters.visiblePages)
+    const pageCount = computed(() => visiblePages.value.length)
+    const currentPage = computed(() => displayPageNumber(
+      visiblePages.value,
+      store.state.viewPage ?? store.state.currentPage
+    ))
     const isDirty = computed(() => store.state.isDirty)
+    
+    const navigateToDisplayPage = (displayPage) => {
+      const pageId = pageIdForDisplayNumber(visiblePages.value, displayPage)
+      if (pageId == null) return false
+      store.commit('SET_CURRENT_PAGE', pageId)
+      store.commit('SET_VIEW_PAGE', pageId)
+      store.commit('REQUEST_PAGE_SCROLL', pageId)
+      return true
+    }
     
     const prevPage = () => {
       if (currentPage.value > 1) {
-        store.commit('SET_CURRENT_PAGE', currentPage.value - 1)
+        navigateToDisplayPage(currentPage.value - 1)
       }
     }
     
     const nextPage = () => {
       if (currentPage.value < pageCount.value) {
-        store.commit('SET_CURRENT_PAGE', currentPage.value + 1)
+        navigateToDisplayPage(currentPage.value + 1)
       }
     }
     
     const handlePageInput = (event) => {
-      const page = parseInt(event.target.value)
+      const page = parseInt(event.target.value, 10)
       if (page >= 1 && page <= pageCount.value) {
-        store.commit('SET_CURRENT_PAGE', page)
+        navigateToDisplayPage(page)
       } else {
         event.target.value = currentPage.value
       }

@@ -155,6 +155,8 @@ export default {
     
     const goToPage = (pageNum) => {
       store.commit('SET_CURRENT_PAGE', pageNum)
+      store.commit('SET_VIEW_PAGE', pageNum)
+      store.commit('REQUEST_PAGE_SCROLL', pageNum)
     }
     
     const deletePage = (pageNum) => {
