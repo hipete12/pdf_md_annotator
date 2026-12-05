@@ -454,71 +454,73 @@
           @keydown="onComposerKeydown"
           @paste="onComposerPaste"
         />
-        <button
-          v-if="hasModel && modelTools !== false"
-          class="chat-vision-toggle chat-web-toggle"
-          :class="{ on: webEnabled }"
-          :title="webTitle"
-          :aria-pressed="webEnabled"
-          @click="toggleWeb"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><circle
-            cx="8"
-            cy="8"
-            r="5.5"
-          /><path d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11" /></svg>
-        </button>
-        <button
-          v-if="hasModel && modelVision !== false && !standalone"
-          class="chat-vision-toggle"
-          :class="{ on: imagesEnabled, unknown: modelVision === null }"
-          :title="visionTitle"
-          :aria-pressed="imagesEnabled"
-          @click="toggleImages"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><rect
-            x="2.5"
-            y="3.5"
-            width="11"
-            height="9"
-            rx="1"
-          /><path d="M2.5 10.5l3-3 3 3 2-2 3 3" /></svg>
-        </button>
-        <button
-          v-if="isStreaming"
-          class="chat-send stop"
-          title="Stop generating"
-          @click="stop"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><rect
-            x="4.5"
-            y="4.5"
-            width="7"
-            height="7"
-            rx="1"
-          /></svg>
-        </button>
-        <button
-          v-else
-          class="chat-send"
-          title="Send (Enter)"
-          :disabled="!canSend"
-          @click="send()"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          ><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" /></svg>
-        </button>
+        <div class="chat-input-actions">
+          <button
+            v-if="hasModel && modelTools !== false"
+            class="chat-vision-toggle chat-web-toggle"
+            :class="{ on: webEnabled }"
+            :title="webTitle"
+            :aria-pressed="webEnabled"
+            @click="toggleWeb"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><circle
+              cx="8"
+              cy="8"
+              r="5.5"
+            /><path d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11" /></svg>
+          </button>
+          <button
+            v-if="hasModel && modelVision !== false && !standalone"
+            class="chat-vision-toggle"
+            :class="{ on: imagesEnabled, unknown: modelVision === null }"
+            :title="visionTitle"
+            :aria-pressed="imagesEnabled"
+            @click="toggleImages"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><rect
+              x="2.5"
+              y="3.5"
+              width="11"
+              height="9"
+              rx="1"
+            /><path d="M2.5 10.5l3-3 3 3 2-2 3 3" /></svg>
+          </button>
+          <button
+            v-if="isStreaming"
+            class="chat-send stop"
+            title="Stop generating"
+            @click="stop"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><rect
+              x="4.5"
+              y="4.5"
+              width="7"
+              height="7"
+              rx="1"
+            /></svg>
+          </button>
+          <button
+            v-else
+            class="chat-send"
+            title="Send (Enter)"
+            :disabled="!canSend"
+            @click="send()"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            ><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" /></svg>
+          </button>
+        </div>
       </div>
       <div class="chat-meta">
         <ChatModelPicker :disabled="isStreaming" />
@@ -1819,9 +1821,9 @@ export default {
 
 .chat-input-wrap {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  padding: 6px 6px 6px 10px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px 6px 10px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
   background: var(--annotation-bg);
@@ -1836,11 +1838,11 @@ export default {
 }
 
 .chat-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 24px;
   max-height: 200px;
-  padding: 3px 0;
+  padding: 2px 0;
   border: none;
   outline: none;
   resize: none;
@@ -1849,6 +1851,12 @@ export default {
   font: inherit;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* One line, cut with an ellipsis, so a narrow composer shows no scrollbar */
@@ -1860,16 +1868,22 @@ export default {
 
 .chat-vision-toggle {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 6px;
   background: none;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.chat-vision-toggle svg,
+.chat-send svg {
+  width: 14px;
+  height: 14px;
 }
 
 .chat-vision-toggle:hover {
@@ -1890,13 +1904,14 @@ export default {
 
 .chat-send {
   flex: none;
-  width: 30px;
-  height: 30px;
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--primary-color);
   color: #fff;
   cursor: pointer;
