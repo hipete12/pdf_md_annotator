@@ -118,6 +118,8 @@ describe('prepareForViewer', () => {
       `<link href="data:text/css,body%7Bcolor%3Ared%7D" rel="stylesheet" id="quarto-text-highlighting-styles">` +
       '<link href="data:image/png;base64,AAAA" rel="icon"></head><body><img src="data:image/png;base64,AAAA"></body></html>'
     const out = prepareForViewer(html)
+    expect(out).to.include('http-equiv="Content-Security-Policy"')
+    expect(out).to.include("connect-src 'none'")
     expect(out).to.contain('<script>console.log("<\\/script>")</script>')
     expect(out).to.contain('<style id="quarto-text-highlighting-styles">body{color:red}</style>')
     expect(out).to.contain('<link href="data:image/png;base64,AAAA" rel="icon">')

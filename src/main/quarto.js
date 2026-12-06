@@ -300,10 +300,13 @@ const VIEWER_BRIDGE = `<script>(function () {
   });
 })();</script>`
 
+const VIEWER_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; object-src 'none';">`
+
 /**
  * Make Quarto's self-contained HTML work in the sandboxed viewer frame, which
  * inherits the app's content security policy (no data: scripts or styles):
- * data: scripts and stylesheets are inlined, and the bridge script is added.
+ * data: scripts and stylesheets are inlined, a strict iframe CSP is added, and
+ * the bridge script is injected.
  * @param {string} html
  * @returns {string}
  */
@@ -322,8 +325,8 @@ function prepareForViewer(html) {
       return `<style${id ? ` id="${id[1]}"` : ''}>${css.replace(/<\/style/gi, '<\\/style')}</style>`
     })
   out = /<head[^>]*>/i.test(out)
-    ? out.replace(/<head[^>]*>/i, (head) => `${head}\n${VIEWER_BRIDGE}`)
-    : `${VIEWER_BRIDGE}\n${out}`
+    ? out.replace(/<head[^>]*>/i, (head) => `${head}\n${VIEWER_CSP}\n${VIEWER_BRIDGE}`)
+    : `${VIEWER_CSP}\n${VIEWER_BRIDGE}\n${out}`
   return out
 }
 
