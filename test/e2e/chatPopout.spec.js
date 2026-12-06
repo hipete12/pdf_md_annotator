@@ -103,6 +103,8 @@ test.describe('Chat in its own window', () => {
 
     // The theme follows the app
     expect(await popup.evaluate(() => document.documentElement.classList.contains('theme-dark'))).toBe(false)
+    // Popout inherits the app's CSP meta tag
+    expect(await popup.evaluate(() => Boolean(document.head.querySelector('meta[http-equiv="Content-Security-Policy"]')))).toBe(true)
     await window.keyboard.press('Control+,')
     await window.locator('.settings-row', { hasText: 'Theme' }).locator('select').selectOption('dark')
     await expect.poll(() => popup.evaluate(() => document.documentElement.classList.contains('theme-dark'))).toBe(true)
