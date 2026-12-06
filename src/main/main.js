@@ -1062,7 +1062,8 @@ ipcMain.handle('window:reset-title', () => {
 ipcMain.handle('window:get-state', () => ({
   platform: process.platform,
   title: mainWindow?.getTitle() || 'PDF Annotator',
-  maximized: Boolean(mainWindow?.isMaximized())
+  maximized: Boolean(mainWindow?.isMaximized()),
+  sandboxDisabled: process.env.PDF_ANNOTATOR_SANDBOX_FALLBACK === '1'
 }))
 
 ipcMain.on('window:minimize', () => mainWindow?.minimize())

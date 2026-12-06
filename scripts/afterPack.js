@@ -51,6 +51,7 @@ if command -v unshare >/dev/null 2>&1 && unshare -Ur true >/dev/null 2>&1; then
 fi
 
 echo "pdf-annotator: unprivileged user namespaces are unavailable; starting with --no-sandbox" >&2
+export PDF_ANNOTATOR_SANDBOX_FALLBACK=1
 exec "$real_bin" --no-sandbox "\${args[@]}"
 `
 

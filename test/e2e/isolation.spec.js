@@ -111,4 +111,18 @@ test.describe('Renderer isolation', () => {
     expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(true)
     expect(fs.existsSync(path.join(tempDir, 'paper.pdfmark.tmp'))).toBe(true)
   })
+
+  test('shows a dismissible warning banner when running in --no-sandbox fallback mode', async () => {
+    const fallback = await launchWithSettings(() => ({}), [], { PDF_ANNOTATOR_SANDBOX_FALLBACK: '1' })
+    try {
+      const banner = fallback.window.locator('.sandbox-warning-banner')
+      await expect(banner).toBeVisible()
+      await expect(banner).toContainText('Chromium sandbox is disabled')
+      await fallback.window.locator('.sandbox-warning-dismiss').click()
+      await expect(banner).toHaveCount(0)
+    } finally {
+      await fallback.app?.close()
+      fs.rmSync(fallback.tempDir, { recursive: true, force: true })
+    }
+  })
 })
