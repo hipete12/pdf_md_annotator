@@ -118,6 +118,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
 // Top-level keys that make up the user settings
 export const SETTINGS_KEYS = Object.keys(DEFAULT_SETTINGS)
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+export function isSafePropertyKey(key) {
+  return typeof key === 'string' && !UNSAFE_KEYS.has(key)
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -132,14 +138,55 @@ function isPlainObject(value) {
 export function mergeSettings(base, overrides) {
   const result = {}
   for (const [key, value] of Object.entries(base || {})) {
+    if (!isSafePropertyKey(key)) continue
     result[key] = isPlainObject(value) ? mergeSettings(value, {}) : value
   }
   for (const [key, value] of Object.entries(overrides || {})) {
+    if (!isSafePropertyKey(key)) continue
     result[key] = isPlainObject(value) && isPlainObject(result[key])
       ? mergeSettings(result[key], value)
       : (isPlainObject(value) ? mergeSettings(value, {}) : value)
   }
   return result
+}
+
+/**
+ * Sanitize per-document settings loaded from an untrusted .pdfmark file.
+ * Only `markdown` and `latex` sections are permitted (matching snapshotPdfmark);
+ * app-level sections (llm, quarto, chat, tools, ui, autoSave, shortcuts) are
+ * never accepted from a document file.
+ * @param {unknown} raw
+ * @returns {{ markdown?: object, latex?: object }}
+ */
+export function sanitizeDocumentSettings(raw) {
+  const clean = {}
+  if (!isPlainObject(raw)) return clean
+
+  if (isPlainObject(raw.markdown)) {
+    const md = {}
+    const { fontSize, lineHeight, fontFamily, listMargin, listItemMargin } = raw.markdown
+    if (typeof fontSize === 'number' && Number.isFinite(fontSize) && fontSize >= 3 && fontSize <= 72) md.fontSize = fontSize
+    if (typeof lineHeight === 'number' && Number.isFinite(lineHeight) && lineHeight >= 0.8 && lineHeight <= 5) md.lineHeight = lineHeight
+    if (typeof fontFamily === 'string' && fontFamily.length <= 200) md.fontFamily = fontFamily
+    if (typeof listMargin === 'number' && Number.isFinite(listMargin) && listMargin >= 0 && listMargin <= 5) md.listMargin = listMargin
+    if (typeof listItemMargin === 'number' && Number.isFinite(listItemMargin) && listItemMargin >= 0 && listItemMargin <= 5) md.listItemMargin = listItemMargin
+    if (Object.keys(md).length) clean.markdown = md
+  }
+
+  if (isPlainObject(raw.latex)) {
+    const lx = {}
+    if (isPlainObject(raw.latex.macros)) {
+      const macros = {}
+      for (const [k, v] of Object.entries(raw.latex.macros)) {
+        if (isSafePropertyKey(k) && typeof v === 'string') macros[k] = v
+      }
+      lx.macros = macros
+    }
+    if (typeof raw.latex.throwOnError === 'boolean') lx.throwOnError = raw.latex.throwOnError
+    if (Object.keys(lx).length) clean.latex = lx
+  }
+
+  return clean
 }
 
 /**
