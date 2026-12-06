@@ -81,10 +81,11 @@ test.describe('Renderer isolation', () => {
     writeTestPdf(pdf, ['paper'])
     const invoke = (channel, payload) => window.evaluate(([c, p]) => window.pdfAnnotator.invoke(c, p), [channel, payload])
 
-    // Reading: only existing PDFs
+    // Reading: non-PDFs, relative paths, and unauthorized PDFs are refused
     expect(await invoke('read-pdf-file', notes)).toBe(null)
     expect(await invoke('read-pdf-file', 'paper.pdf')).toBe(null)
-    expect((await invoke('read-pdf-file', pdf)).length).toBeGreaterThan(0)
+    expect(await invoke('read-pdf-file', pdf)).toBe(null)
+    expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(false)
 
     // Writing next to a non-PDF path is refused and leaves the file alone
     for (const channel of ['save-pdfmark', 'commit-pdfmark', 'chat:save']) {
@@ -101,7 +102,9 @@ test.describe('Renderer isolation', () => {
     expect(await invoke('open-pdf-at-path', notes)).toBe(false)
     expect(fs.readdirSync(tempDir).sort()).toEqual(['notes.txt', 'paper.pdf', 'profile'])
 
-    // The PDF itself still works
+    // Once opened/authorized, the PDF can be read and saved
+    expect(await invoke('open-pdf-at-path', pdf)).toBe(true)
+    expect((await invoke('read-pdf-file', pdf)).length).toBeGreaterThan(0)
     expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(true)
     expect(fs.existsSync(path.join(tempDir, 'paper.pdfmark.tmp'))).toBe(true)
   })

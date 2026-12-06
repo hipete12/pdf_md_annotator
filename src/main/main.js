@@ -17,7 +17,7 @@ const { runAgent } = require('./agent')
 const { findQuarto, renderDocument, prepareForViewer } = require('./quarto')
 const crypto = require('crypto')
 const { createSecrets } = require('./secrets')
-const { checkPdfPath, checkChatPath, checkOpenablePath, siblingPath } = require('./filePaths')
+const { canonicalPath, checkPdfPath, checkChatPath, checkOpenablePath, createPathScope, siblingPath } = require('./filePaths')
 
 // Initialize store for settings. User settings live under the top-level keys
 // listed in SETTINGS_KEYS; recentFiles is app state, not a user setting.
@@ -37,6 +37,8 @@ if (store.has('llmKeys')) {
 }
 
 const secrets = createSecrets(secretsStore)
+const pathScope = createPathScope()
+for (const recent of store.get('recentFiles', [])) pathScope.authorizeFile(recent)
 const LLM_USER_AGENT = `PDF-Annotator/${app.getVersion()}`
 
 let mainWindow = null
@@ -373,6 +375,7 @@ function openPath(filePath) {
 }
 
 function addRecentFile(filePath) {
+  pathScope.authorizeFile(filePath)
   let recentFiles = store.get('recentFiles', [])
   recentFiles = recentFiles.filter(f => f !== filePath)
   recentFiles.unshift(filePath)
@@ -388,6 +391,7 @@ function openPdfFile(filePath) {
     return
   }
 
+  pathScope.authorizeFile(filePath)
   currentPdfPath = filePath
   addRecentFile(filePath)
 
@@ -428,7 +432,9 @@ ipcMain.handle('set-settings', (event, settings) => {
 
 ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {
   try {
-    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    const pdfmarkPath = siblingPath(checked, '.pdfmark')
     const tempPath = pdfmarkPath + '.tmp'
     // Write to temp file first (auto-save)
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8')
@@ -441,7 +447,9 @@ ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {
 
 ipcMain.handle('commit-pdfmark', async (event, { pdfPath } = {}) => {
   try {
-    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    const pdfmarkPath = siblingPath(checked, '.pdfmark')
     const tempPath = pdfmarkPath + '.tmp'
     if (fs.existsSync(tempPath)) {
       // Move temp file to actual file
@@ -460,6 +468,7 @@ ipcMain.handle('commit-pdfmark', async (event, { pdfPath } = {}) => {
 ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data } = {}) => {
   try {
     sourcePdfPath = checkPdfPath(sourcePdfPath)
+    pathScope.requireAuthorized(sourcePdfPath)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -515,7 +524,9 @@ ipcMain.handle('open-file-dialog', async () => {
 
 ipcMain.handle('read-pdf-file', async (event, filePath) => {
   try {
-    const buffer = fs.readFileSync(checkPdfPath(filePath, { mustExist: true }))
+    const checked = checkPdfPath(filePath, { mustExist: true })
+    pathScope.requireAuthorized(checked, { allowSameDirOf: currentPdfPath ? [currentPdfPath] : [] })
+    const buffer = fs.readFileSync(checked)
     return buffer
   } catch (err) {
     log.error('Failed to read PDF:', err)
@@ -540,13 +551,20 @@ ipcMain.handle('show-pdf-concat-dialog', async (event, { pdfName }) => {
   return 'cancel'
 })
 
-// Copy PDF file to destination folder
+// Copy PDF file to destination folder (restricted to the open PDF's directory)
 ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath } = {}) => {
   try {
+    if (!currentPdfPath) return { success: false, error: 'No PDF is currently open' }
     sourcePath = checkPdfPath(sourcePath, { mustExist: true })
     targetPath = checkPdfPath(targetPath)
+    if (path.dirname(canonicalPath(targetPath)) !== path.dirname(canonicalPath(currentPdfPath))) {
+      return { success: false, error: 'Target PDF must be inside the open PDF folder' }
+    }
     // Dropped from the folder it would be copied to: nothing to do
-    if (sourcePath === targetPath) return { success: true, targetPath }
+    if (sourcePath === targetPath) {
+      pathScope.authorizeFile(targetPath)
+      return { success: true, targetPath }
+    }
     const fileName = path.basename(targetPath)
     
     // Check if file already exists
@@ -566,6 +584,7 @@ ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath } = {}) =
     }
     
     fs.copyFileSync(sourcePath, targetPath)
+    pathScope.authorizeFile(targetPath)
     return { success: true, targetPath }
   } catch (err) {
     log.error('Failed to copy PDF:', err)
@@ -602,7 +621,9 @@ function writeJsonAtomic(filePath, data) {
 ipcMain.handle('chat:load', (event, { pdfPath } = {}) => {
   let chatPath
   try {
-    chatPath = getPdfchatPath(checkPdfPath(pdfPath))
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    chatPath = getPdfchatPath(checked)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -617,7 +638,9 @@ ipcMain.handle('chat:load', (event, { pdfPath } = {}) => {
 
 ipcMain.handle('chat:save', (event, { pdfPath, data } = {}) => {
   try {
-    writeJsonAtomic(getPdfchatPath(checkPdfPath(pdfPath)), data)
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    writeJsonAtomic(getPdfchatPath(checked), data)
     return { success: true }
   } catch (err) {
     log.error('Failed to save .pdfchat:', err)
@@ -734,13 +757,16 @@ function resolveChatsFolder() {
   const configured = String(store.get('chat.chatsFolder') || '').trim()
   const folder = configured || path.join(app.getPath('documents'), 'PDF Annotator', 'Chats')
   fs.mkdirSync(folder, { recursive: true })
+  pathScope.authorizeDir(folder)
   return folder
 }
 
 // Path for a new untitled chat. Nothing is written until the first message.
 function newUntitledChatPath() {
   const folder = resolveChatsFolder()
-  return path.join(folder, `${nextUntitledName(fs.readdirSync(folder))}${CHAT_EXTENSION}`)
+  const chatPath = path.join(folder, `${nextUntitledName(fs.readdirSync(folder))}${CHAT_EXTENSION}`)
+  pathScope.authorizeFile(chatPath)
+  return chatPath
 }
 
 function newChat() {
@@ -761,6 +787,7 @@ function openChatFile(filePath) {
     dialog.showErrorBox('Could Not Open Chat', `${filePath}\n\n${err.message}`)
     return
   }
+  pathScope.authorizeFile(filePath)
   currentPdfPath = null
   addRecentFile(filePath)
   mainWindow?.webContents.send('open-chat', { chatPath: filePath, data })
@@ -786,6 +813,7 @@ ipcMain.handle('chatfile:new', () => ({ chatPath: newChat() }))
 ipcMain.handle('chatfile:save', (event, { chatPath, data } = {}) => {
   try {
     chatPath = checkChatPath(chatPath)
+    pathScope.requireAuthorized(chatPath)
     const isNew = !fs.existsSync(chatPath)
     fs.mkdirSync(path.dirname(chatPath), { recursive: true })
     writeJsonAtomic(chatPath, data)
@@ -803,6 +831,7 @@ ipcMain.handle('chatfile:save', (event, { chatPath, data } = {}) => {
 ipcMain.handle('chatfile:save-as', async (event, { chatPath, data } = {}) => {
   try {
     chatPath = checkChatPath(chatPath)
+    pathScope.requireAuthorized(chatPath)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -850,12 +879,13 @@ ipcMain.handle('chatfile:save-as', async (event, { chatPath, data } = {}) => {
   return { success: true, chatPath: targetChat }
 })
 
-// The generated document of a standalone chat. Only "<name>.qmd" next to a
-// "<name>.chat" can be read or written here, and the renderer only writes it
-// for a /generate command.
+// The generated document of a standalone chat. Only "<name>.qmd" next to an
+// authorized "<name>.chat" can be read or written here, and the renderer only
+// writes it for a /generate command.
 function documentPathForChat(chatPath) {
-  if (!isChatFile(chatPath)) throw new Error('Not a chat file')
-  return docPathFor(path.resolve(chatPath))
+  const checked = checkChatPath(chatPath)
+  pathScope.requireAuthorized(checked)
+  return docPathFor(checked)
 }
 
 ipcMain.handle('doc:read', (event, { chatPath }) => {
@@ -972,7 +1002,9 @@ ipcMain.handle('doc:render-cancel', () => {
 
 ipcMain.handle('open-path', (event, filePath) => {
   try {
-    openPath(checkOpenablePath(filePath, { mustExist: true }))
+    const checked = checkOpenablePath(filePath, { mustExist: true })
+    pathScope.requireAuthorized(checked)
+    openPath(checked)
     return true
   } catch (err) {
     log.warn('Not opening file:', err.message)

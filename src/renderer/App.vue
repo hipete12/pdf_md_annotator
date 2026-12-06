@@ -399,9 +399,14 @@ export default {
     // Load additional concatenated PDFs from saved .pdfmark data
     const loadConcatenatedPdfs = async (concatenatedPdfs) => {
       if (!platform) return
-      
+      const mainDir = dirname(store.state.pdfPath || '')
+
       for (const concat of concatenatedPdfs) {
         try {
+          if (!concat?.pdfPath || dirname(concat.pdfPath) !== mainDir) {
+            console.warn('Skipping concatenated PDF outside document folder:', concat?.pdfPath)
+            continue
+          }
           console.log('Loading concatenated PDF:', concat.pdfPath)
           const buffer = await platform.invoke('read-pdf-file', concat.pdfPath)
           if (!buffer) {

@@ -4,7 +4,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-const { PathError, checkPdfPath, checkChatPath, checkOpenablePath, siblingPath } = require('../../src/main/filePaths')
+const { PathError, checkPdfPath, checkChatPath, checkOpenablePath, createPathScope, siblingPath } = require('../../src/main/filePaths')
 
 describe('IPC file path checks', () => {
   let dir
@@ -49,6 +49,15 @@ describe('IPC file path checks', () => {
       refused(() => checkPdfPath(path.join(dir, 'folder.pdf'), { mustExist: true }), /Not a file/)
     })
 
+    it('refuses symlinks whose real target does not have an allowed extension', () => {
+      const secret = path.join(dir, 'secret.txt')
+      const link = path.join(dir, 'fake.pdf')
+      fs.writeFileSync(secret, 'top-secret')
+      fs.symlinkSync(secret, link)
+      refused(() => checkPdfPath(link, { mustExist: true }), /Symlink target/)
+      refused(() => checkPdfPath(link), /Symlink target/)
+    })
+
     it('errors carry a code for IPC replies', () => {
       try {
         checkPdfPath('relative.pdf')
@@ -84,6 +93,34 @@ describe('IPC file path checks', () => {
       // then rename "<path>.tmp" over the original file
       refused(() => siblingPath('/a/b/notes.txt', '.pdfmark'), /Not a \.pdf file/)
       refused(() => siblingPath('/a/b/notes', '.pdfmark'), /Not a \.pdf file/)
+    })
+  })
+
+  describe('createPathScope', () => {
+    it('allows only explicitly authorized files, directories, or same-dir siblings when permitted', () => {
+      const scope = createPathScope()
+      const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-annotator-other-'))
+      try {
+        const otherPdf = path.join(otherDir, 'other.pdf')
+        const siblingPdf = path.join(dir, 'part2.pdf')
+        fs.writeFileSync(otherPdf, '%PDF-1.4\n')
+        fs.writeFileSync(siblingPdf, '%PDF-1.4\n')
+
+        expect(scope.isAuthorized(pdf)).to.equal(false)
+        refused(() => scope.requireAuthorized(pdf), /not authorized/)
+
+        scope.authorizeFile(pdf)
+        expect(scope.isAuthorized(pdf)).to.equal(true)
+        expect(scope.isAuthorized(otherPdf)).to.equal(false)
+        expect(scope.isAuthorized(siblingPdf)).to.equal(false)
+        expect(scope.isAuthorized(siblingPdf, { allowSameDirOf: [pdf] })).to.equal(true)
+        expect(scope.isAuthorized(otherPdf, { allowSameDirOf: [pdf] })).to.equal(false)
+
+        scope.authorizeDir(otherDir)
+        expect(scope.isAuthorized(otherPdf)).to.equal(true)
+      } finally {
+        fs.rmSync(otherDir, { recursive: true, force: true })
+      }
     })
   })
 })
