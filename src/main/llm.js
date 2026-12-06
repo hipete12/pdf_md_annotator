@@ -32,6 +32,57 @@ function getProvider(providerId) {
   return provider
 }
 
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase()
+  return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+/**
+ * Validate a provider base URL before the main process sends requests (or
+ * attaches a stored API key). Built-in cloud providers are locked to their
+ * official HTTPS origins so a compromised renderer or untrusted file can never
+ * redirect a stored key to an attacker host.
+ * @param {string} providerId
+ * @param {string} [candidateUrl]
+ * @returns {string} normalized base URL
+ */
+function resolveSafeBaseUrl(providerId, candidateUrl) {
+  const provider = getProvider(providerId)
+  const raw = String(candidateUrl || '').trim() || provider.baseUrl
+  if (!raw) throw new LlmError({ code: 'config', message: 'No base URL configured for this provider' })
+  let parsed
+  try {
+    parsed = new URL(raw)
+  } catch {
+    throw new LlmError({ code: 'config', message: `Invalid base URL "${raw}"` })
+  }
+  if (parsed.username || parsed.password) {
+    throw new LlmError({ code: 'config', message: 'Base URL must not contain embedded credentials' })
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new LlmError({ code: 'config', message: 'Base URL must use http:// or https://' })
+  }
+
+  if (provider.local) {
+    if (!isLoopbackHost(parsed.hostname)) {
+      throw new LlmError({ code: 'config', message: `${provider.label} base URL must point to localhost. Use the "Custom" provider for remote servers.` })
+    }
+  } else if (provider.id === 'custom') {
+    if (parsed.protocol !== 'https:' && !isLoopbackHost(parsed.hostname)) {
+      throw new LlmError({ code: 'config', message: 'Remote custom endpoints must use https://' })
+    }
+  } else {
+    const officialOrigin = new URL(provider.baseUrl).origin
+    if (parsed.protocol !== 'https:' || parsed.origin !== officialOrigin) {
+      throw new LlmError({
+        code: 'config',
+        message: `${provider.label} requests are restricted to ${officialOrigin}. Use the "Custom" provider for other endpoints.`
+      })
+    }
+  }
+  return parsed.href.replace(/\/+$/, '')
+}
+
 const DEFAULT_USER_AGENT = 'PDF-Annotator'
 
 function buildHeaders(provider, apiKey, { userAgent, sessionId } = {}) {
@@ -248,4 +299,4 @@ async function streamChat({ providerId, baseUrl, apiKey, model, messages, temper
   return result
 }
 
-module.exports = { listModels, streamChat, LlmError }
+module.exports = { listModels, streamChat, resolveSafeBaseUrl, LlmError }

@@ -12,7 +12,7 @@ const {
 } = require('../common/chatFiles')
 const { codeCellLanguages } = require('../common/docGen')
 const { menuItemAt, serializeMenu, usesCustomTitleBar } = require('../common/menuModel')
-const { listModels } = require('./llm')
+const { listModels, resolveSafeBaseUrl } = require('./llm')
 const { runAgent } = require('./agent')
 const { findQuarto, renderDocument, prepareForViewer } = require('./quarto')
 const crypto = require('crypto')
@@ -683,9 +683,11 @@ ipcMain.handle('llm:set-key', (event, { providerId, apiKey }) => {
   }
 })
 
-ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl }) => {
+ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl } = {}) => {
   try {
-    const models = await listModels({ providerId, baseUrl, apiKey: secrets.getKey(providerId), userAgent: LLM_USER_AGENT })
+    const safeBaseUrl = resolveSafeBaseUrl(providerId, baseUrl)
+    const apiKey = LLM_PROVIDERS[providerId]?.local ? '' : secrets.getKey(providerId)
+    const models = await listModels({ providerId, baseUrl: safeBaseUrl, apiKey, userAgent: LLM_USER_AGENT })
     return { success: true, models }
   } catch (err) {
     return { success: false, code: err.code || 'unknown', error: err.message }
@@ -697,8 +699,16 @@ ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl }) => {
 // carrying it. With webTools the reply runs as an agent loop (agent.js).
 const activeChats = new Map()
 
-ipcMain.handle('llm:chat-start', (event, { requestId, providerId, baseUrl, model, reasoningEffort, messages, temperature, sessionId, webTools }) => {
+ipcMain.handle('llm:chat-start', (event, { requestId, providerId, model, reasoningEffort, messages, temperature, sessionId, webTools } = {}) => {
   if (!requestId || activeChats.has(requestId)) return { started: false, error: 'Invalid request id' }
+
+  let safeBaseUrl
+  try {
+    const storedBaseUrl = store.get('llm.baseUrls')?.[providerId] || LLM_PROVIDERS[providerId]?.baseUrl
+    safeBaseUrl = resolveSafeBaseUrl(providerId, storedBaseUrl)
+  } catch (err) {
+    return { started: false, error: err.message }
+  }
 
   const controller = new AbortController()
   activeChats.set(requestId, controller)
@@ -715,8 +725,8 @@ ipcMain.handle('llm:chat-start', (event, { requestId, providerId, baseUrl, model
   runAgent({
     chat: {
       providerId,
-      baseUrl,
-      apiKey: secrets.getKey(providerId),
+      baseUrl: safeBaseUrl,
+      apiKey: LLM_PROVIDERS[providerId]?.local ? '' : secrets.getKey(providerId),
       model,
       reasoningEffort: typeof reasoningEffort === 'string' && reasoningEffort ? reasoningEffort : undefined,
       temperature,
