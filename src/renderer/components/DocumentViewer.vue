@@ -66,13 +66,14 @@
 
     <div class="doc-body">
       <iframe
-        v-if="html"
+        v-if="frameUrl || html"
         ref="frame"
         class="doc-frame"
         :class="{ dimmed: rendering }"
         title="Rendered document"
         sandbox="allow-scripts allow-popups"
-        :srcdoc="html"
+        :src="frameUrl || undefined"
+        :srcdoc="frameUrl ? undefined : html"
         @load="onFrameLoad"
       />
 
@@ -146,6 +147,7 @@ export default {
   setup() {
     const store = useStore()
     const html = ref('')
+    const frameUrl = ref('')
     const docName = ref('')
     const ranCode = ref(false)
     const rendering = ref(false)
@@ -168,13 +170,17 @@ export default {
       rendering.value = false
       if (result?.success) {
         html.value = result.html
+        frameUrl.value = result.frameUrl || ''
         docName.value = result.docName
         ranCode.value = result.run
       } else if (result?.code === 'cancelled') {
         // keep what was shown before
       } else {
         error.value = { code: result?.code || 'render', message: result?.error || 'Rendering failed', log: result?.log || '' }
-        if (result?.code === 'no_document') html.value = ''
+        if (result?.code === 'no_document') {
+          html.value = ''
+          frameUrl.value = ''
+        }
       }
     }
 
@@ -236,7 +242,7 @@ export default {
       if (pendingReveal) postReveal(pendingReveal)
       pendingReveal = null
     }
-    watch(html, () => { frameLoaded = false })
+    watch([html, frameUrl], () => { frameLoaded = false })
 
     onMounted(() => {
       window.addEventListener('message', onMessage)
@@ -277,7 +283,7 @@ export default {
     })
 
     return {
-      html, docName, ranCode, rendering, runRequested, error, errorTitle, frame, onFrameLoad,
+      html, frameUrl, docName, ranCode, rendering, runRequested, error, errorTitle, frame, onFrameLoad,
       render, cancel, close, ratio, startResize, resetRatio
     }
   }

@@ -19,16 +19,13 @@
   "author": "hipete12",
   "license": "MIT",
   "dependencies": {
-    "@electron/remote": "^2.1.2",
     "dompurify": "^3.4.17",
-    "electron-localshortcut": "^3.2.1",
     "electron-log": "^5.1.1",
     "electron-store": "^8.1.0",
     "katex": "^0.16.9",
     "marked": "^12.0.0",
     "pdfjs-dist": "^4.0.379",
     "prismjs": "^1.29.0",
-    "snabbdom": "^3.5.1",
     "uuid": "^9.0.1",
     "vue": "^3.4.15",
     "vuex": "^4.1.0"
@@ -36,13 +33,13 @@
   "devDependencies": {
     "@babel/core": "^7.23.9",
     "@babel/preset-env": "^7.23.9",
-    "@playwright/test": "^1.41.1",
+    "@playwright/test": "^1.56.1",
     "@vue/compiler-sfc": "^3.4.15",
     "babel-loader": "^9.1.3",
     "chai": "^4.4.1",
     "copy-webpack-plugin": "^12.0.2",
     "css-loader": "^6.10.0",
-    "electron": "^28.2.0",
+    "electron": "^39.8.10",
     "electron-builder": "^26.18.0",
     "eslint": "^8.56.0",
     "eslint-plugin-vue": "^9.21.1",
@@ -78,7 +75,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "static/icons/icon.ico"
@@ -87,13 +86,17 @@
       "target": [
         {
           "target": "AppImage",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "category": "Office",
       "icon": "static/icons",
       "executableName": "pdf-annotator",
-      "executableArgs": ["--sandbox-auto"],
+      "executableArgs": [
+        "--sandbox-auto"
+      ],
       "synopsis": "PDF viewer and annotator with Markdown and LaTeX support",
       "description": "View and annotate PDFs with Markdown and LaTeX support.",
       "desktop": {

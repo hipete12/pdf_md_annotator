@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, nativeTheme, protocol, screen, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const Store = require('electron-store')
@@ -82,7 +82,23 @@ function keepOnScreen(win) {
 function setUpChatPopout(win) {
   chatPopoutWindow = win
   win.removeMenu()
-  keepOnScreen(win)
+  const applySavedPosition = () => {
+    if (win.isDestroyed()) return
+    const saved = store.get('chat.popoutBounds')
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      const cur = win.getBounds()
+      win.setBounds({
+        x: Math.round(saved.x),
+        y: Math.round(saved.y),
+        width: Math.round(Number.isFinite(saved.width) ? saved.width : cur.width),
+        height: Math.round(Number.isFinite(saved.height) ? saved.height : cur.height)
+      })
+    }
+    keepOnScreen(win)
+  }
+  applySavedPosition()
+  win.webContents.once('dom-ready', applySavedPosition)
+  win.once('ready-to-show', applySavedPosition)
   let timer = null
   const reportBounds = () => {
     clearTimeout(timer)
@@ -174,10 +190,16 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show()
-    
-    // Check if opened with a file argument (PDF or chat)
+  const showWindow = () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show()
+    }
+  }
+  mainWindow.once('ready-to-show', showWindow)
+  // Fallback for Linux compositors / Electron 39+ where ready-to-show can be
+  // delayed or skipped, and ensures the renderer has mounted before opening CLI files
+  mainWindow.webContents.once('did-finish-load', () => {
+    showWindow()
     const file = findPdfArgument(process.argv, isDev ? 2 : 1)
     if (file) openPath(file)
   })
@@ -979,6 +1001,20 @@ async function confirmRunCode(content) {
   return response === 1 ? 'static' : 'cancel'
 }
 
+const renderedDocs = new Map()
+const QUARTO_VIEWER_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; object-src 'none';"
+
+function storeRenderedDoc(html) {
+  const token = crypto.randomBytes(16).toString('hex')
+  renderedDocs.set(token, html)
+  // Keep only the most recent renders in memory
+  while (renderedDocs.size > 4) {
+    const oldest = renderedDocs.keys().next().value
+    renderedDocs.delete(oldest)
+  }
+  return `pdfmd-doc://render/${token}`
+}
+
 ipcMain.handle('doc:render', async (event, { chatPath, run = false }) => {
   let docPath
   try {
@@ -1017,7 +1053,9 @@ ipcMain.handle('doc:render', async (event, { chatPath, run = false }) => {
       cacheDir: path.join(app.getPath('userData'), 'quarto-renders'),
       signal: controller.signal
     })
-    return { success: true, html: prepareForViewer(result.html), cached: result.cached, run: execute, docName: path.basename(docPath), quartoVersion: quarto.version }
+    const prepared = prepareForViewer(result.html)
+    const frameUrl = storeRenderedDoc(prepared)
+    return { success: true, html: prepared, frameUrl, cached: result.cached, run: execute, docName: path.basename(docPath), quartoVersion: quarto.version }
   } catch (err) {
     if (err.code !== 'cancelled') log.warn('Quarto render failed:', err.message)
     return { success: false, code: err.code || 'render', error: err.message, log: err.log || '' }
@@ -1136,6 +1174,8 @@ ipcMain.handle('clipboard:write-text', (event, text) => {
 app.on('web-contents-created', (event, contents) => {
   contents.setWindowOpenHandler(({ url, frameName }) => {
     if (contents === mainWindow?.webContents && frameName === 'chat-popout' && (url === 'about:blank' || url === '')) {
+      const saved = store.get('chat.popoutBounds')
+      const hasPos = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1143,6 +1183,7 @@ app.on('web-contents-created', (event, contents) => {
           frame: !customTitleBar,
           minWidth: 340,
           minHeight: 420,
+          ...(hasPos ? { x: Math.round(saved.x), y: Math.round(saved.y) } : {}),
           backgroundColor: THEME_BACKGROUNDS[currentTheme],
           autoHideMenuBar: true,
           icon: path.join(__dirname, '../../static/icons/icon.png')
@@ -1155,7 +1196,7 @@ app.on('web-contents-created', (event, contents) => {
 
   contents.on('will-frame-navigate', (details) => {
     if (details.isMainFrame) return
-    if (/^(about|data|blob):/i.test(details.url)) return
+    if (/^(about|data|blob|pdfmd-doc):/i.test(details.url)) return
     details.preventDefault()
     openExternalIfSafe(details.url)
   })
@@ -1184,6 +1225,26 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
+    // Serve rendered Quarto HTML from an isolated custom protocol with its own
+    // strict CSP header so the main window stays free of 'unsafe-inline'.
+    protocol.handle('pdfmd-doc', (request) => {
+      try {
+        const parsed = new URL(request.url)
+        const token = parsed.pathname.replace(/^\/+/, '')
+        const html = renderedDocs.get(token)
+        if (!html) return new Response('Not found', { status: 404 })
+        return new Response(html, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': QUARTO_VIEWER_CSP
+          }
+        })
+      } catch {
+        return new Response('Bad request', { status: 400 })
+      }
+    })
+
     createWindow()
 
     app.on('activate', () => {
