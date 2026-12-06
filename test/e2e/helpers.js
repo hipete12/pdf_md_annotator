@@ -82,7 +82,7 @@ function writeTestPdf(filePath, pageTexts) {
  * Launch the built app with a fresh profile whose settings are `settings`.
  * Returns { app, window, tempDir, profile }.
  */
-async function launchWithSettings(settings, extraArgs = []) {
+async function launchWithSettings(settings, extraArgs = [], extraEnv = {}) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-annotator-e2e-'))
   const profile = path.join(tempDir, 'profile')
   fs.mkdirSync(profile)
@@ -90,7 +90,7 @@ async function launchWithSettings(settings, extraArgs = []) {
   const appPath = path.join(__dirname, '../../app-build/main/main.js')
   const args = [`--user-data-dir=${profile}`, appPath, ...extraArgs]
   if (process.platform === 'linux') args.unshift('--no-sandbox')
-  const app = await _electron.launch({ executablePath: require('electron'), args, env: { ...process.env, NODE_ENV: 'test' } })
+  const app = await _electron.launch({ executablePath: require('electron'), args, env: { ...process.env, NODE_ENV: 'test', ...extraEnv } })
   const window = await app.firstWindow()
   return { app, window, tempDir, profile }
 }

@@ -9,8 +9,6 @@
 export const INVOKE_CHANNELS = Object.freeze([
   'get-settings',
   'set-settings',
-  'get-setting',
-  'set-setting',
   'save-pdfmark',
   'commit-pdfmark',
   'save-pdf-as',
@@ -32,6 +30,8 @@ export const INVOKE_CHANNELS = Object.freeze([
   'doc:read',
   'doc:write',
   'quarto:status',
+  'quarto:pick-path',
+  'quarto:clear-path',
   'doc:render',
   'doc:render-cancel',
   'open-path',

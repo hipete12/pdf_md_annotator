@@ -62,6 +62,12 @@ function getPurifier() {
         node.setAttribute('target', '_blank')
         node.setAttribute('rel', 'noopener noreferrer')
       }
+      // Block external image URLs in untrusted markdown (prevents tracking
+      // beacons / prompt-injected data exfiltration in notes and chat replies)
+      if (node.tagName === 'IMG' && node.hasAttribute('src')) {
+        const src = node.getAttribute('src') || ''
+        if (!/^(data:image\/|blob:)/i.test(src)) node.removeAttribute('src')
+      }
     })
   }
   return purifier
@@ -286,11 +292,11 @@ export function renderMarkdown(text, options = {}) {
   // been wrapped in a paragraph by marked.
   html = html.replace(new RegExp(`(?:<p>)?${placeholderPattern('D').source}(?:<\\/p>)?`, 'g'), (match, index) => {
     const block = mathBlocks[parseInt(index)]
-    return renderMath(block.math, true, latexMacros)
+    return block ? renderMath(block.math, true, latexMacros) : match
   })
   html = html.replace(placeholderPattern('I'), (match, index) => {
     const block = mathBlocks[parseInt(index)]
-    return renderMath(block.math, false, latexMacros)
+    return block ? renderMath(block.math, false, latexMacros) : match
   })
   
   return sanitizeHtml(html)

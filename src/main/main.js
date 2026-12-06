@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, nativeTheme, protocol, screen, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const Store = require('electron-store')
@@ -12,12 +12,12 @@ const {
 } = require('../common/chatFiles')
 const { codeCellLanguages } = require('../common/docGen')
 const { menuItemAt, serializeMenu, usesCustomTitleBar } = require('../common/menuModel')
-const { listModels } = require('./llm')
+const { listModels, resolveSafeBaseUrl } = require('./llm')
 const { runAgent } = require('./agent')
 const { findQuarto, renderDocument, prepareForViewer } = require('./quarto')
 const crypto = require('crypto')
 const { createSecrets } = require('./secrets')
-const { checkPdfPath, checkChatPath, checkOpenablePath, siblingPath } = require('./filePaths')
+const { canonicalPath, checkPdfPath, checkChatPath, checkOpenablePath, createPathScope, siblingPath } = require('./filePaths')
 
 // Initialize store for settings. User settings live under the top-level keys
 // listed in SETTINGS_KEYS; recentFiles is app state, not a user setting.
@@ -29,7 +29,16 @@ const store = new Store({
   }
 })
 
-const secrets = createSecrets(store)
+// API keys live in their own store file so they are never mixed with user settings
+const secretsStore = new Store({ name: 'pdf-annotator-secrets' })
+if (store.has('llmKeys')) {
+  if (!secretsStore.has('llmKeys')) secretsStore.set('llmKeys', store.get('llmKeys'))
+  store.delete('llmKeys')
+}
+
+const secrets = createSecrets(secretsStore)
+const pathScope = createPathScope()
+for (const recent of store.get('recentFiles', [])) pathScope.authorizeFile(recent)
 const LLM_USER_AGENT = `PDF-Annotator/${app.getVersion()}`
 
 let mainWindow = null
@@ -73,7 +82,24 @@ function keepOnScreen(win) {
 function setUpChatPopout(win) {
   chatPopoutWindow = win
   win.removeMenu()
-  keepOnScreen(win)
+  const initialBounds = store.get('chat.popoutBounds')
+  const applySavedPosition = () => {
+    if (win.isDestroyed()) return
+    if (initialBounds && Number.isFinite(initialBounds.x) && Number.isFinite(initialBounds.y)) {
+      const cur = win.getBounds()
+      win.setBounds({
+        x: Math.round(initialBounds.x),
+        y: Math.round(initialBounds.y),
+        width: Math.round(Number.isFinite(initialBounds.width) ? initialBounds.width : cur.width),
+        height: Math.round(Number.isFinite(initialBounds.height) ? initialBounds.height : cur.height)
+      })
+    }
+    keepOnScreen(win)
+  }
+  applySavedPosition()
+  const restoreTimer = setTimeout(applySavedPosition, 150)
+  win.webContents.once('dom-ready', applySavedPosition)
+  win.once('ready-to-show', applySavedPosition)
   let timer = null
   const reportBounds = () => {
     clearTimeout(timer)
@@ -85,6 +111,7 @@ function setUpChatPopout(win) {
   win.on('move', reportBounds)
   win.on('resize', reportBounds)
   win.on('closed', () => {
+    clearTimeout(restoreTimer)
     clearTimeout(timer)
     if (chatPopoutWindow === win) chatPopoutWindow = null
   })
@@ -165,10 +192,16 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show()
-    
-    // Check if opened with a file argument (PDF or chat)
+  const showWindow = () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show()
+    }
+  }
+  mainWindow.once('ready-to-show', showWindow)
+  // Fallback for Linux compositors / Electron 39+ where ready-to-show can be
+  // delayed or skipped, and ensures the renderer has mounted before opening CLI files
+  mainWindow.webContents.once('did-finish-load', () => {
+    showWindow()
     const file = findPdfArgument(process.argv, isDev ? 2 : 1)
     if (file) openPath(file)
   })
@@ -182,46 +215,8 @@ function createWindow() {
   mainWindow.on('maximize', sendWindowState)
   mainWindow.on('unmaximize', sendWindowState)
 
-  // Rendered markdown (notes, chat replies) can contain links. Never open
-  // them inside the app (the renderer has Node integration): hand safe URLs
-  // to the system browser and block everything else, including navigating
-  // the main window away from the app.
-  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (frameName === 'chat-popout' && (url === 'about:blank' || url === '')) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          title: 'Chat',
-          // Same in-app title bar treatment as the main window (the chat
-          // header has the window buttons)
-          frame: !customTitleBar,
-          minWidth: 340,
-          minHeight: 420,
-          backgroundColor: THEME_BACKGROUNDS[currentTheme],
-          autoHideMenuBar: true,
-          icon: path.join(__dirname, '../../static/icons/icon.png')
-        }
-      }
-    }
-    openExternalIfSafe(url)
-    return { action: 'deny' }
-  })
   mainWindow.webContents.on('did-create-window', (win, { frameName }) => {
     if (frameName === 'chat-popout') setUpChatPopout(win)
-  })
-  // The rendered document is shown in a sandboxed iframe: links in it must
-  // not navigate that frame to web pages; open them in the browser instead
-  mainWindow.webContents.on('will-frame-navigate', (details) => {
-    if (details.isMainFrame) return
-    if (/^(about|data|blob):/i.test(details.url)) return
-    details.preventDefault()
-    openExternalIfSafe(details.url)
-  })
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url === mainWindow.webContents.getURL()) return
-    if (isDev && process.env.DEV_SERVER_URL && url.startsWith(process.env.DEV_SERVER_URL)) return
-    event.preventDefault()
-    openExternalIfSafe(url)
   })
 
   createMenu()
@@ -404,6 +399,7 @@ function openPath(filePath) {
 }
 
 function addRecentFile(filePath) {
+  pathScope.authorizeFile(filePath)
   let recentFiles = store.get('recentFiles', [])
   recentFiles = recentFiles.filter(f => f !== filePath)
   recentFiles.unshift(filePath)
@@ -419,6 +415,7 @@ function openPdfFile(filePath) {
     return
   }
 
+  pathScope.authorizeFile(filePath)
   currentPdfPath = filePath
   addRecentFile(filePath)
 
@@ -451,24 +448,23 @@ ipcMain.handle('get-settings', () => {
 })
 
 ipcMain.handle('set-settings', (event, settings) => {
+  const existingQuartoPath = store.get('quarto.path')
   Object.entries(pickSettings(settings)).forEach(([key, value]) => {
+    if (key === 'quarto') {
+      // quarto.path is only changed through the native picker (quarto:pick-path / quarto:clear-path)
+      store.set('quarto', { ...(value && typeof value === 'object' ? value : {}), path: existingQuartoPath || '' })
+      return
+    }
     store.set(key, value)
   })
   return pickSettings(store.store)
 })
 
-ipcMain.handle('get-setting', (event, key) => {
-  return store.get(key)
-})
-
-ipcMain.handle('set-setting', (event, key, value) => {
-  store.set(key, value)
-  return store.get(key)
-})
-
 ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {
   try {
-    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    const pdfmarkPath = siblingPath(checked, '.pdfmark')
     const tempPath = pdfmarkPath + '.tmp'
     // Write to temp file first (auto-save)
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8')
@@ -481,7 +477,9 @@ ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {
 
 ipcMain.handle('commit-pdfmark', async (event, { pdfPath } = {}) => {
   try {
-    const pdfmarkPath = siblingPath(checkPdfPath(pdfPath), '.pdfmark')
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    const pdfmarkPath = siblingPath(checked, '.pdfmark')
     const tempPath = pdfmarkPath + '.tmp'
     if (fs.existsSync(tempPath)) {
       // Move temp file to actual file
@@ -500,6 +498,7 @@ ipcMain.handle('commit-pdfmark', async (event, { pdfPath } = {}) => {
 ipcMain.handle('save-pdf-as', async (event, { sourcePdfPath, data } = {}) => {
   try {
     sourcePdfPath = checkPdfPath(sourcePdfPath)
+    pathScope.requireAuthorized(sourcePdfPath)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -555,7 +554,9 @@ ipcMain.handle('open-file-dialog', async () => {
 
 ipcMain.handle('read-pdf-file', async (event, filePath) => {
   try {
-    const buffer = fs.readFileSync(checkPdfPath(filePath, { mustExist: true }))
+    const checked = checkPdfPath(filePath, { mustExist: true })
+    pathScope.requireAuthorized(checked, { allowSameDirOf: currentPdfPath ? [currentPdfPath] : [] })
+    const buffer = fs.readFileSync(checked)
     return buffer
   } catch (err) {
     log.error('Failed to read PDF:', err)
@@ -580,13 +581,20 @@ ipcMain.handle('show-pdf-concat-dialog', async (event, { pdfName }) => {
   return 'cancel'
 })
 
-// Copy PDF file to destination folder
+// Copy PDF file to destination folder (restricted to the open PDF's directory)
 ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath } = {}) => {
   try {
+    if (!currentPdfPath) return { success: false, error: 'No PDF is currently open' }
     sourcePath = checkPdfPath(sourcePath, { mustExist: true })
     targetPath = checkPdfPath(targetPath)
+    if (path.dirname(canonicalPath(targetPath)) !== path.dirname(canonicalPath(currentPdfPath))) {
+      return { success: false, error: 'Target PDF must be inside the open PDF folder' }
+    }
     // Dropped from the folder it would be copied to: nothing to do
-    if (sourcePath === targetPath) return { success: true, targetPath }
+    if (sourcePath === targetPath) {
+      pathScope.authorizeFile(targetPath)
+      return { success: true, targetPath }
+    }
     const fileName = path.basename(targetPath)
     
     // Check if file already exists
@@ -606,6 +614,7 @@ ipcMain.handle('copy-pdf-file', async (event, { sourcePath, targetPath } = {}) =
     }
     
     fs.copyFileSync(sourcePath, targetPath)
+    pathScope.authorizeFile(targetPath)
     return { success: true, targetPath }
   } catch (err) {
     log.error('Failed to copy PDF:', err)
@@ -642,7 +651,9 @@ function writeJsonAtomic(filePath, data) {
 ipcMain.handle('chat:load', (event, { pdfPath } = {}) => {
   let chatPath
   try {
-    chatPath = getPdfchatPath(checkPdfPath(pdfPath))
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    chatPath = getPdfchatPath(checked)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -657,7 +668,9 @@ ipcMain.handle('chat:load', (event, { pdfPath } = {}) => {
 
 ipcMain.handle('chat:save', (event, { pdfPath, data } = {}) => {
   try {
-    writeJsonAtomic(getPdfchatPath(checkPdfPath(pdfPath)), data)
+    const checked = checkPdfPath(pdfPath)
+    pathScope.requireAuthorized(checked)
+    writeJsonAtomic(getPdfchatPath(checked), data)
     return { success: true }
   } catch (err) {
     log.error('Failed to save .pdfchat:', err)
@@ -685,9 +698,11 @@ ipcMain.handle('llm:set-key', (event, { providerId, apiKey }) => {
   }
 })
 
-ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl }) => {
+ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl } = {}) => {
   try {
-    const models = await listModels({ providerId, baseUrl, apiKey: secrets.getKey(providerId), userAgent: LLM_USER_AGENT })
+    const safeBaseUrl = resolveSafeBaseUrl(providerId, baseUrl)
+    const apiKey = LLM_PROVIDERS[providerId]?.local ? '' : secrets.getKey(providerId)
+    const models = await listModels({ providerId, baseUrl: safeBaseUrl, apiKey, userAgent: LLM_USER_AGENT })
     return { success: true, models }
   } catch (err) {
     return { success: false, code: err.code || 'unknown', error: err.message }
@@ -699,8 +714,16 @@ ipcMain.handle('llm:list-models', async (event, { providerId, baseUrl }) => {
 // carrying it. With webTools the reply runs as an agent loop (agent.js).
 const activeChats = new Map()
 
-ipcMain.handle('llm:chat-start', (event, { requestId, providerId, baseUrl, model, reasoningEffort, messages, temperature, sessionId, webTools }) => {
+ipcMain.handle('llm:chat-start', (event, { requestId, providerId, model, reasoningEffort, messages, temperature, sessionId, webTools } = {}) => {
   if (!requestId || activeChats.has(requestId)) return { started: false, error: 'Invalid request id' }
+
+  let safeBaseUrl
+  try {
+    const storedBaseUrl = store.get('llm.baseUrls')?.[providerId] || LLM_PROVIDERS[providerId]?.baseUrl
+    safeBaseUrl = resolveSafeBaseUrl(providerId, storedBaseUrl)
+  } catch (err) {
+    return { started: false, error: err.message }
+  }
 
   const controller = new AbortController()
   activeChats.set(requestId, controller)
@@ -717,8 +740,8 @@ ipcMain.handle('llm:chat-start', (event, { requestId, providerId, baseUrl, model
   runAgent({
     chat: {
       providerId,
-      baseUrl,
-      apiKey: secrets.getKey(providerId),
+      baseUrl: safeBaseUrl,
+      apiKey: LLM_PROVIDERS[providerId]?.local ? '' : secrets.getKey(providerId),
       model,
       reasoningEffort: typeof reasoningEffort === 'string' && reasoningEffort ? reasoningEffort : undefined,
       temperature,
@@ -764,13 +787,16 @@ function resolveChatsFolder() {
   const configured = String(store.get('chat.chatsFolder') || '').trim()
   const folder = configured || path.join(app.getPath('documents'), 'PDF Annotator', 'Chats')
   fs.mkdirSync(folder, { recursive: true })
+  pathScope.authorizeDir(folder)
   return folder
 }
 
 // Path for a new untitled chat. Nothing is written until the first message.
 function newUntitledChatPath() {
   const folder = resolveChatsFolder()
-  return path.join(folder, `${nextUntitledName(fs.readdirSync(folder))}${CHAT_EXTENSION}`)
+  const chatPath = path.join(folder, `${nextUntitledName(fs.readdirSync(folder))}${CHAT_EXTENSION}`)
+  pathScope.authorizeFile(chatPath)
+  return chatPath
 }
 
 function newChat() {
@@ -791,6 +817,7 @@ function openChatFile(filePath) {
     dialog.showErrorBox('Could Not Open Chat', `${filePath}\n\n${err.message}`)
     return
   }
+  pathScope.authorizeFile(filePath)
   currentPdfPath = null
   addRecentFile(filePath)
   mainWindow?.webContents.send('open-chat', { chatPath: filePath, data })
@@ -816,6 +843,7 @@ ipcMain.handle('chatfile:new', () => ({ chatPath: newChat() }))
 ipcMain.handle('chatfile:save', (event, { chatPath, data } = {}) => {
   try {
     chatPath = checkChatPath(chatPath)
+    pathScope.requireAuthorized(chatPath)
     const isNew = !fs.existsSync(chatPath)
     fs.mkdirSync(path.dirname(chatPath), { recursive: true })
     writeJsonAtomic(chatPath, data)
@@ -833,6 +861,7 @@ ipcMain.handle('chatfile:save', (event, { chatPath, data } = {}) => {
 ipcMain.handle('chatfile:save-as', async (event, { chatPath, data } = {}) => {
   try {
     chatPath = checkChatPath(chatPath)
+    pathScope.requireAuthorized(chatPath)
   } catch (err) {
     return { success: false, error: err.message }
   }
@@ -880,12 +909,13 @@ ipcMain.handle('chatfile:save-as', async (event, { chatPath, data } = {}) => {
   return { success: true, chatPath: targetChat }
 })
 
-// The generated document of a standalone chat. Only "<name>.qmd" next to a
-// "<name>.chat" can be read or written here, and the renderer only writes it
-// for a /generate command.
+// The generated document of a standalone chat. Only "<name>.qmd" next to an
+// authorized "<name>.chat" can be read or written here, and the renderer only
+// writes it for a /generate command.
 function documentPathForChat(chatPath) {
-  if (!isChatFile(chatPath)) throw new Error('Not a chat file')
-  return docPathFor(path.resolve(chatPath))
+  const checked = checkChatPath(chatPath)
+  pathScope.requireAuthorized(checked)
+  return docPathFor(checked)
 }
 
 ipcMain.handle('doc:read', (event, { chatPath }) => {
@@ -920,22 +950,47 @@ ipcMain.handle('quarto:status', async (event, { refresh = false } = {}) => {
   return found ? { found: true, ...found } : { found: false }
 })
 
+const VALID_QUARTO_BASENAMES = new Set(['quarto', 'quarto.exe', 'quarto.cmd'])
+
+ipcMain.handle('quarto:pick-path', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select Quarto Executable',
+    properties: ['openFile']
+  })
+  if (result.canceled || !result.filePaths.length) return { success: false, cancelled: true }
+  const chosen = path.resolve(result.filePaths[0])
+  if (!VALID_QUARTO_BASENAMES.has(path.basename(chosen).toLowerCase())) {
+    return { success: false, error: 'Please select the quarto executable (quarto or quarto.exe).' }
+  }
+  store.set('quarto.path', chosen)
+  const found = await findQuarto(chosen, { refresh: true })
+  return { success: true, path: chosen, status: found ? { found: true, ...found } : { found: false } }
+})
+
+ipcMain.handle('quarto:clear-path', async () => {
+  store.set('quarto.path', '')
+  const found = await findQuarto('', { refresh: true })
+  return { success: true, path: '', status: found ? { found: true, ...found } : { found: false } }
+})
+
 let activeRender = null
 // Documents whose code the user agreed to run (content hashes, this run of the app)
 const approvedCode = new Set()
 
 async function confirmRunCode(content) {
-  const languages = codeCellLanguages(content)
-  if (languages.length === 0) return 'run'
   const hash = crypto.createHash('sha256').update(content).digest('hex')
   if (approvedCode.has(hash)) return 'run'
+  const languages = codeCellLanguages(content)
   const counts = Object.entries(languages.reduce((acc, l) => ({ ...acc, [l]: (acc[l] || 0) + 1 }), {}))
     .map(([lang, n]) => `${n} ${lang}`).join(', ')
+  const message = languages.length
+    ? `Run ${languages.length} code cell${languages.length === 1 ? '' : 's'} (${counts})?`
+    : 'Render this document with code execution enabled?'
   const { response } = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
     title: 'Run Code Cells?',
-    message: `Run ${languages.length} code cell${languages.length === 1 ? '' : 's'} (${counts})?`,
-    detail: 'The model wrote this code. Running it executes it on your computer with your permissions. ' +
+    message,
+    detail: 'The model wrote this document. Running with code execution enabled executes code on your computer with your permissions. ' +
       'Read the document first and only run code you trust.',
     buttons: ['Run Code', 'Show Without Running', 'Cancel'],
     defaultId: 1,
@@ -946,6 +1001,20 @@ async function confirmRunCode(content) {
     return 'run'
   }
   return response === 1 ? 'static' : 'cancel'
+}
+
+const renderedDocs = new Map()
+const QUARTO_VIEWER_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; object-src 'none';"
+
+function storeRenderedDoc(html) {
+  const token = crypto.randomBytes(16).toString('hex')
+  renderedDocs.set(token, html)
+  // Keep only the most recent renders in memory
+  while (renderedDocs.size > 4) {
+    const oldest = renderedDocs.keys().next().value
+    renderedDocs.delete(oldest)
+  }
+  return `pdfmd-doc://render/${token}`
 }
 
 ipcMain.handle('doc:render', async (event, { chatPath, run = false }) => {
@@ -986,7 +1055,9 @@ ipcMain.handle('doc:render', async (event, { chatPath, run = false }) => {
       cacheDir: path.join(app.getPath('userData'), 'quarto-renders'),
       signal: controller.signal
     })
-    return { success: true, html: prepareForViewer(result.html), cached: result.cached, run: execute, docName: path.basename(docPath), quartoVersion: quarto.version }
+    const prepared = prepareForViewer(result.html)
+    const frameUrl = storeRenderedDoc(prepared)
+    return { success: true, html: prepared, frameUrl, cached: result.cached, run: execute, docName: path.basename(docPath), quartoVersion: quarto.version }
   } catch (err) {
     if (err.code !== 'cancelled') log.warn('Quarto render failed:', err.message)
     return { success: false, code: err.code || 'render', error: err.message, log: err.log || '' }
@@ -1002,7 +1073,9 @@ ipcMain.handle('doc:render-cancel', () => {
 
 ipcMain.handle('open-path', (event, filePath) => {
   try {
-    openPath(checkOpenablePath(filePath, { mustExist: true }))
+    const checked = checkOpenablePath(filePath, { mustExist: true })
+    pathScope.requireAuthorized(checked)
+    openPath(checked)
     return true
   } catch (err) {
     log.warn('Not opening file:', err.message)
@@ -1029,7 +1102,8 @@ ipcMain.handle('window:reset-title', () => {
 ipcMain.handle('window:get-state', () => ({
   platform: process.platform,
   title: mainWindow?.getTitle() || 'PDF Annotator',
-  maximized: Boolean(mainWindow?.isMaximized())
+  maximized: Boolean(mainWindow?.isMaximized()),
+  sandboxDisabled: process.env.PDF_ANNOTATOR_SANDBOX_FALLBACK === '1'
 }))
 
 ipcMain.on('window:minimize', () => mainWindow?.minimize())
@@ -1096,6 +1170,47 @@ ipcMain.handle('clipboard:write-text', (event, text) => {
   return true
 })
 
+// Apply navigation and window-open guards to every webContents (both mainWindow
+// and child windows such as chatPopoutWindow) so untrusted markdown links can
+// never navigate an app window or open arbitrary Electron windows.
+app.on('web-contents-created', (event, contents) => {
+  contents.setWindowOpenHandler(({ url, frameName }) => {
+    if (contents === mainWindow?.webContents && frameName === 'chat-popout' && (url === 'about:blank' || url === '')) {
+      const saved = store.get('chat.popoutBounds')
+      const hasPos = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          title: 'Chat',
+          frame: !customTitleBar,
+          minWidth: 340,
+          minHeight: 420,
+          ...(hasPos ? { x: Math.round(saved.x), y: Math.round(saved.y) } : {}),
+          backgroundColor: THEME_BACKGROUNDS[currentTheme],
+          autoHideMenuBar: true,
+          icon: path.join(__dirname, '../../static/icons/icon.png')
+        }
+      }
+    }
+    openExternalIfSafe(url)
+    return { action: 'deny' }
+  })
+
+  contents.on('will-frame-navigate', (details) => {
+    if (details.isMainFrame) return
+    if (/^(about|data|blob|pdfmd-doc):/i.test(details.url)) return
+    details.preventDefault()
+    openExternalIfSafe(details.url)
+  })
+
+  contents.on('will-navigate', (navEvent, url) => {
+    if (url === contents.getURL()) return
+    if (isDev && process.env.DEV_SERVER_URL && url.startsWith(process.env.DEV_SERVER_URL)) return
+    navEvent.preventDefault()
+    openExternalIfSafe(url)
+  })
+})
+
 // App lifecycle
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -1112,6 +1227,26 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
+    // Serve rendered Quarto HTML from an isolated custom protocol with its own
+    // strict CSP header so the main window stays free of 'unsafe-inline'.
+    protocol.handle('pdfmd-doc', (request) => {
+      try {
+        const parsed = new URL(request.url)
+        const token = parsed.pathname.replace(/^\/+/, '')
+        const html = renderedDocs.get(token)
+        if (!html) return new Response('Not found', { status: 404 })
+        return new Response(html, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': QUARTO_VIEWER_CSP
+          }
+        })
+      } catch {
+        return new Response('Bad request', { status: 400 })
+      }
+    })
+
     createWindow()
 
     app.on('activate', () => {

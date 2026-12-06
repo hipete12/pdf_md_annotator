@@ -3,6 +3,23 @@
     <!-- Windows/Linux: our own title bar and menu, in the app theme -->
     <TitleBar v-if="customTitleBar" />
 
+    <!-- Linux AppImage fallback notice when user namespaces are restricted -->
+    <div
+      v-if="sandboxDisabled && !sandboxBannerDismissed"
+      class="sandbox-warning-banner"
+      role="alert"
+    >
+      <span>Chromium sandbox is disabled (unprivileged user namespaces are restricted on this system). Be cautious opening untrusted PDFs.</span>
+      <button
+        class="sandbox-warning-dismiss"
+        title="Dismiss"
+        aria-label="Dismiss sandbox warning"
+        @click="sandboxBannerDismissed = true"
+      >
+        ×
+      </button>
+    </div>
+
     <div 
       class="app-container" 
       @dragover.prevent
@@ -159,6 +176,8 @@ export default {
   setup() {
     const store = useStore()
     const pdfViewer = ref(null)
+    const sandboxDisabled = ref(false)
+    const sandboxBannerDismissed = ref(false)
     
     // Track the in-flight PDF loading task so it can be cancelled if the user
     // opens another PDF before the current one finishes loading.
@@ -399,9 +418,14 @@ export default {
     // Load additional concatenated PDFs from saved .pdfmark data
     const loadConcatenatedPdfs = async (concatenatedPdfs) => {
       if (!platform) return
-      
+      const mainDir = dirname(store.state.pdfPath || '')
+
       for (const concat of concatenatedPdfs) {
         try {
+          if (!concat?.pdfPath || dirname(concat.pdfPath) !== mainDir) {
+            console.warn('Skipping concatenated PDF outside document folder:', concat?.pdfPath)
+            continue
+          }
           console.log('Loading concatenated PDF:', concat.pdfPath)
           const buffer = await platform.invoke('read-pdf-file', concat.pdfPath)
           if (!buffer) {
@@ -482,6 +506,9 @@ export default {
       
       // Main-process events (only in the desktop app)
       if (platform) {
+        platform.invoke('window:get-state')
+          .then(state => { if (state?.sandboxDisabled) sandboxDisabled.value = true })
+          .catch(() => {})
         unsubscribers = [
           ['open-pdf', handleOpenPdf],
           ['open-chat', handleOpenChat],
@@ -801,6 +828,8 @@ export default {
     }
     
     return {
+      sandboxDisabled,
+      sandboxBannerDismissed,
       chatPopout,
       popoutTitle,
       dockChat,
@@ -860,6 +889,32 @@ export default {
 
 .sidebar-expand-btn:hover {
   background: var(--border-color);
+  color: var(--text-color);
+}
+
+.sandbox-warning-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom: 1px solid var(--warning-color);
+  color: var(--text-color);
+}
+
+.sandbox-warning-dismiss {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.sandbox-warning-dismiss:hover {
   color: var(--text-color);
 }
 </style>

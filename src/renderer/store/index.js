@@ -1,7 +1,14 @@
 import { createStore } from 'vuex'
 import { markRaw } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { createDefaultSettings, mergeSettings, normalizeAutoSaveDelay, pickSettings } from '../../common/constants'
+import {
+  createDefaultSettings,
+  isSafePropertyKey,
+  mergeSettings,
+  normalizeAutoSaveDelay,
+  pickSettings,
+  sanitizeDocumentSettings
+} from '../../common/constants'
 import {
   DEFAULT_STANDALONE_SYSTEM_TEMPLATE, DEFAULT_SYSTEM_TEMPLATE, PREVIOUS_STANDALONE_SYSTEM_TEMPLATES, PREVIOUS_SYSTEM_TEMPLATES
 } from '../../common/llm'
@@ -384,12 +391,13 @@ export function createAppStore({ platform = defaultPlatform, renderPageImage, au
           state.pdfmarkCreated = data.created || null
           state.concatenatedPdfs = data.concatenatedPdfs || []
         
-          // Merge per-document settings section by section, so keys missing
-          // from an older .pdfmark (e.g. markdown.listMargin) keep their
-          // current values while values such as latex.macros still replace.
+          // Merge only per-document settings (markdown, latex) from .pdfmark;
+          // app-level settings (llm, quarto, chat, ...) are never loaded from
+          // untrusted document files.
           if (data.settings) {
+            const safeDocSettings = sanitizeDocumentSettings(data.settings)
             const merged = { ...state.settings }
-            for (const [section, values] of Object.entries(data.settings)) {
+            for (const [section, values] of Object.entries(safeDocSettings)) {
               merged[section] = { ...state.settings[section], ...values }
             }
             state.settings = merged
@@ -480,9 +488,11 @@ export function createAppStore({ platform = defaultPlatform, renderPageImage, au
       },
     
       SET_SETTING(state, { path, value }) {
-        const keys = path.split('.')
+        const keys = String(path || '').split('.')
+        if (!keys.length || keys.some(k => !isSafePropertyKey(k))) return
         let obj = state.settings
         for (let i = 0; i < keys.length - 1; i++) {
+          if (!obj || typeof obj[keys[i]] !== 'object' || obj[keys[i]] === null) return
           obj = obj[keys[i]]
         }
         obj[keys[keys.length - 1]] = value

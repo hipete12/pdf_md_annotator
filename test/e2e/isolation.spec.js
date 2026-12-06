@@ -42,6 +42,11 @@ test.describe('Renderer isolation', () => {
   test('channels outside the allow-list are refused', async () => {
     const refused = await window.evaluate(() => window.pdfAnnotator.invoke('not-a-channel').then(() => 'allowed', err => err.message))
     expect(refused).toContain('not allowed')
+    // Direct electron-store key access is removed so secrets/internal keys cannot be read or overwritten
+    const refusedGet = await window.evaluate(() => window.pdfAnnotator.invoke('get-setting', 'llmKeys').then(() => 'allowed', err => err.message))
+    expect(refusedGet).toContain('not allowed')
+    const refusedSet = await window.evaluate(() => window.pdfAnnotator.invoke('set-setting', 'llmKeys', {}).then(() => 'allowed', err => err.message))
+    expect(refusedSet).toContain('not allowed')
     const sendThrows = await window.evaluate(() => {
       try { window.pdfAnnotator.send('not-a-channel'); return false } catch { return true }
     })
@@ -49,6 +54,9 @@ test.describe('Renderer isolation', () => {
     // Allowed channels work
     const files = await window.evaluate(() => window.pdfAnnotator.invoke('get-recent-files'))
     expect(Array.isArray(files)).toBe(true)
+    // set-settings cannot overwrite quarto.path directly (must use native picker)
+    const after = await window.evaluate(() => window.pdfAnnotator.invoke('set-settings', { quarto: { path: '/bin/sh' } }))
+    expect(after.quarto.path).toBe('')
   })
 
   test('dropped files still have their path, and copying goes through the main process', async () => {
@@ -76,10 +84,11 @@ test.describe('Renderer isolation', () => {
     writeTestPdf(pdf, ['paper'])
     const invoke = (channel, payload) => window.evaluate(([c, p]) => window.pdfAnnotator.invoke(c, p), [channel, payload])
 
-    // Reading: only existing PDFs
+    // Reading: non-PDFs, relative paths, and unauthorized PDFs are refused
     expect(await invoke('read-pdf-file', notes)).toBe(null)
     expect(await invoke('read-pdf-file', 'paper.pdf')).toBe(null)
-    expect((await invoke('read-pdf-file', pdf)).length).toBeGreaterThan(0)
+    expect(await invoke('read-pdf-file', pdf)).toBe(null)
+    expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(false)
 
     // Writing next to a non-PDF path is refused and leaves the file alone
     for (const channel of ['save-pdfmark', 'commit-pdfmark', 'chat:save']) {
@@ -96,8 +105,24 @@ test.describe('Renderer isolation', () => {
     expect(await invoke('open-pdf-at-path', notes)).toBe(false)
     expect(fs.readdirSync(tempDir).sort()).toEqual(['notes.txt', 'paper.pdf', 'profile'])
 
-    // The PDF itself still works
+    // Once opened/authorized, the PDF can be read and saved
+    expect(await invoke('open-pdf-at-path', pdf)).toBe(true)
+    expect((await invoke('read-pdf-file', pdf)).length).toBeGreaterThan(0)
     expect((await invoke('save-pdfmark', { pdfPath: pdf, data: { annotations: {} } })).success).toBe(true)
     expect(fs.existsSync(path.join(tempDir, 'paper.pdfmark.tmp'))).toBe(true)
+  })
+
+  test('shows a dismissible warning banner when running in --no-sandbox fallback mode', async () => {
+    const fallback = await launchWithSettings(() => ({}), [], { PDF_ANNOTATOR_SANDBOX_FALLBACK: '1' })
+    try {
+      const banner = fallback.window.locator('.sandbox-warning-banner')
+      await expect(banner).toBeVisible()
+      await expect(banner).toContainText('Chromium sandbox is disabled')
+      await fallback.window.locator('.sandbox-warning-dismiss').click()
+      await expect(banner).toHaveCount(0)
+    } finally {
+      await fallback.app?.close()
+      fs.rmSync(fallback.tempDir, { recursive: true, force: true })
+    }
   })
 })

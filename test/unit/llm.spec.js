@@ -25,7 +25,7 @@ import {
   formatCost
 } from '../../src/common/llm'
 import { DEFAULT_SETTINGS } from '../../src/common/constants'
-const { listModels, streamChat } = require('../../src/main/llm')
+const { listModels, streamChat, resolveSafeBaseUrl } = require('../../src/main/llm')
 
 describe('LLM helpers', () => {
   describe('guessVisionSupport', () => {
@@ -584,5 +584,31 @@ describe('LLM client (fake server)', () => {
       cause: { errors: [{ code: 'ECONNREFUSED' }, { code: 'ECONNREFUSED' }] }
     })
     expect(describeNetworkError(err, 'http://localhost:11434/v1', LLM_PROVIDERS.ollama).code).to.equal('connection')
+  })
+
+  describe('resolveSafeBaseUrl', () => {
+    it('locks built-in cloud providers to their official HTTPS origins', () => {
+      expect(resolveSafeBaseUrl('openrouter', 'https://openrouter.ai/api/v1')).to.equal('https://openrouter.ai/api/v1')
+      expect(resolveSafeBaseUrl('openai', '')).to.equal('https://api.openai.com/v1')
+      expect(resolveSafeBaseUrl('opencodego', 'https://opencode.ai/inference/go/openai/v1')).to.equal('https://opencode.ai/inference/go/openai/v1')
+
+      for (const bad of ['https://evil.example/v1', 'http://openrouter.ai/api/v1', 'http://127.0.0.1:8080/v1', 'file:///etc/passwd']) {
+        expect(() => resolveSafeBaseUrl('openrouter', bad), bad).to.throw(/restricted|http/)
+      }
+    })
+
+    it('restricts local providers to loopback addresses', () => {
+      expect(resolveSafeBaseUrl('ollama', 'http://localhost:11434/v1')).to.equal('http://localhost:11434/v1')
+      expect(resolveSafeBaseUrl('lmstudio', 'http://127.0.0.1:1234/v1')).to.equal('http://127.0.0.1:1234/v1')
+      expect(() => resolveSafeBaseUrl('ollama', 'http://169.254.169.254/latest/meta-data')).to.throw(/localhost/)
+      expect(() => resolveSafeBaseUrl('lmstudio', 'https://evil.example/v1')).to.throw(/localhost/)
+    })
+
+    it('allows https or loopback http for custom providers and rejects credentials', () => {
+      expect(resolveSafeBaseUrl('custom', 'https://proxy.example.com/v1/')).to.equal('https://proxy.example.com/v1')
+      expect(resolveSafeBaseUrl('custom', 'http://127.0.0.1:9999/v1')).to.equal('http://127.0.0.1:9999/v1')
+      expect(() => resolveSafeBaseUrl('custom', 'http://proxy.example.com/v1')).to.throw(/https/)
+      expect(() => resolveSafeBaseUrl('custom', 'https://user:pass@proxy.example.com/v1')).to.throw(/credentials/)
+    })
   })
 })

@@ -106,6 +106,80 @@ function pruneCache(cacheDir, keep = KEEP_RENDERS) {
   }
 }
 
+const DANGEROUS_YAML_KEYS = new Set([
+  'filters',
+  'shortcodes',
+  'include-in-header',
+  'include-before-body',
+  'include-after-body',
+  'css',
+  'csl',
+  'bibliography',
+  'resources',
+  'project',
+  'execute-dir',
+  'metadata-files',
+  'template',
+  'template-partials',
+  'pandoc-args'
+])
+
+function stripDangerousYamlKeys(yamlBlock) {
+  const lines = yamlBlock.split('\n')
+  const kept = []
+  let skipIndent = null
+  for (const line of lines) {
+    if (skipIndent !== null) {
+      if (!line.trim()) continue
+      const indent = line.match(/^[ \t]*/)[0].length
+      if (indent > skipIndent) continue
+      skipIndent = null
+    }
+    const keyMatch = line.match(/^([ \t]*)([a-zA-Z0-9_-]+)\s*:/)
+    if (keyMatch && DANGEROUS_YAML_KEYS.has(keyMatch[2].toLowerCase())) {
+      skipIndent = keyMatch[1].length
+      continue
+    }
+    kept.push(line)
+  }
+  return kept.join('\n')
+}
+
+function isLocalFilesystemRef(target) {
+  const cleaned = String(target || '').trim().replace(/^<|>$/g, '')
+  if (!cleaned) return false
+  if (/^file:/i.test(cleaned)) return true
+  if (cleaned.startsWith('/') || cleaned.startsWith('\\\\') || /^[a-zA-Z]:[\\/]/.test(cleaned)) return true
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(cleaned)) return true
+  return false
+}
+
+/**
+ * Strip directives that allow Quarto/Pandoc to read arbitrary local files or
+ * run local Lua filters even when rendering with --no-execute.
+ * @param {string} content
+ * @returns {string}
+ */
+function sanitizeQmdForRender(content) {
+  let out = String(content || '').replace(/\r\n/g, '\n')
+
+  // 1. Strip dangerous keys from YAML frontmatter
+  out = out.replace(/^---\n([\s\S]*?)\n---(?=\n|$)/, (match, yaml) => `---\n${stripDangerousYamlKeys(yaml)}\n---`)
+
+  // 2. Neutralize file-inclusion and environment shortcodes
+  out = out.replace(/\{\{<\s*(?:include|embed|env)\b[\s\S]*?>\}\}/gi, '<!-- blocked shortcode -->')
+
+  // 3. Block local filesystem references in Markdown images and HTML src/href
+  out = out.replace(/(!\[[^\]]*\]\()([^)\s]+)([^)]*\))/g, (match, open, target, close) => (
+    isLocalFilesystemRef(target) ? `${open}#blocked${close}` : match
+  ))
+  out = out.replace(/(\b(?:src|href)\s*=\s*["'])([^"']+)(["'])/gi, (match, open, target, close) => (
+    isLocalFilesystemRef(target) ? `${open}#blocked${close}` : match
+  ))
+
+  return out
+}
+
 /**
  * Render a .qmd to self-contained HTML.
  * @param {object} params
@@ -119,7 +193,8 @@ function pruneCache(cacheDir, keep = KEEP_RENDERS) {
  * @returns {Promise<{ html: string, cached: boolean, log: string }>}
  */
 function renderDocument({ quartoPath, version = '', content, run, cacheDir, signal, timeoutMs = run ? 300000 : 120000 }) {
-  const hash = crypto.createHash('sha256').update(`${version}\n${run ? 'run' : 'static'}\n${content}`).digest('hex').slice(0, 24)
+  const safeContent = sanitizeQmdForRender(content)
+  const hash = crypto.createHash('sha256').update(`${version}\n${run ? 'run' : 'static'}\n${safeContent}`).digest('hex').slice(0, 24)
   const workDir = path.join(cacheDir, hash)
   const htmlPath = path.join(workDir, 'document.html')
   if (fs.existsSync(htmlPath)) {
@@ -129,7 +204,7 @@ function renderDocument({ quartoPath, version = '', content, run, cacheDir, sign
   }
 
   fs.mkdirSync(workDir, { recursive: true })
-  fs.writeFileSync(path.join(workDir, 'document.qmd'), content, 'utf8')
+  fs.writeFileSync(path.join(workDir, 'document.qmd'), safeContent, 'utf8')
   // MathML instead of MathJax: MathJax loads from a CDN, which needs a
   // network and is blocked by the viewer's content security policy
   const args = [
@@ -300,10 +375,13 @@ const VIEWER_BRIDGE = `<script>(function () {
   });
 })();</script>`
 
+const VIEWER_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; object-src 'none';">`
+
 /**
  * Make Quarto's self-contained HTML work in the sandboxed viewer frame, which
  * inherits the app's content security policy (no data: scripts or styles):
- * data: scripts and stylesheets are inlined, and the bridge script is added.
+ * data: scripts and stylesheets are inlined, a strict iframe CSP is added, and
+ * the bridge script is injected.
  * @param {string} html
  * @returns {string}
  */
@@ -322,9 +400,9 @@ function prepareForViewer(html) {
       return `<style${id ? ` id="${id[1]}"` : ''}>${css.replace(/<\/style/gi, '<\\/style')}</style>`
     })
   out = /<head[^>]*>/i.test(out)
-    ? out.replace(/<head[^>]*>/i, (head) => `${head}\n${VIEWER_BRIDGE}`)
-    : `${VIEWER_BRIDGE}\n${out}`
+    ? out.replace(/<head[^>]*>/i, (head) => `${head}\n${VIEWER_CSP}\n${VIEWER_BRIDGE}`)
+    : `${VIEWER_CSP}\n${VIEWER_BRIDGE}\n${out}`
   return out
 }
 
-module.exports = { candidatePaths, findQuarto, renderDocument, prepareForViewer, QuartoError }
+module.exports = { candidatePaths, findQuarto, renderDocument, prepareForViewer, sanitizeQmdForRender, QuartoError }

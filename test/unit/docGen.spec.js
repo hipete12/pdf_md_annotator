@@ -64,8 +64,25 @@ describe('docGen', () => {
     expect(() => extractQmd('  ')).to.throw('empty')
   })
 
-  it('lists executable code cell languages', () => {
-    const qmd = '```{python}\nx\n```\n```{mermaid}\ngraph\n```\n```{r echo=FALSE}\ny\n```\n```python\nnot a cell\n```'
-    expect(codeCellLanguages(qmd)).to.deep.equal(['python', 'r'])
+  it('lists executable code cell languages including tilde fences, indented cells, and inline code', () => {
+    const qmd = [
+      '```{python}',
+      'x',
+      '```',
+      '```{mermaid}',
+      'graph',
+      '```',
+      '  ~~~{r echo=FALSE}',
+      '  y',
+      '  ~~~',
+      '> ```{julia}',
+      '> z',
+      '> ```',
+      'Inline `{python} 1 + 1` and `r sum(1:3)`',
+      '```python',
+      'not a cell',
+      '```'
+    ].join('\n')
+    expect(codeCellLanguages(qmd)).to.deep.equal(['python', 'r', 'julia', 'python', 'r'])
   })
 })

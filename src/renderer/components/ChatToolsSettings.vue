@@ -175,9 +175,22 @@
           class="settings-input ai-wide"
           :value="quartoPath"
           placeholder="Find automatically"
+          readonly
           spellcheck="false"
-          @change="setQuartoPath($event.target.value.trim())"
         >
+        <button
+          class="btn btn-secondary ai-btn"
+          @click="pickQuartoPath"
+        >
+          Browse…
+        </button>
+        <button
+          v-if="quartoPath"
+          class="ai-link"
+          @click="clearQuartoPath"
+        >
+          Auto
+        </button>
         <button
           class="ai-link"
           @click="checkQuarto"
@@ -188,16 +201,19 @@
     </div>
     <p
       class="settings-hint"
-      :class="{ 'ai-ok': quarto.found, 'ai-error': quarto.checked && !quarto.found }"
+      :class="{ 'ai-ok': quarto.found && !quartoError, 'ai-error': quartoError || (quarto.checked && !quarto.found) }"
     >
-      <template v-if="!quarto.checked">
+      <template v-if="quartoError">
+        {{ quartoError }}
+      </template>
+      <template v-else-if="!quarto.checked">
         Checking for Quarto…
       </template>
       <template v-else-if="quarto.found">
         Quarto {{ quarto.version }} at {{ quarto.path }}
       </template>
       <template v-else>
-        Quarto was not found. /open needs it: install it from quarto.org, or enter the path to the quarto binary.
+        Quarto was not found. /open needs it: install it from quarto.org, or browse to the quarto binary.
       </template>
     </p>
     <div class="settings-row-full">
@@ -250,18 +266,35 @@ export default {
 
     // Quarto (needed by /open)
     const quarto = ref({ checked: false, found: false })
+    const quartoError = ref('')
     const quartoPath = computed(() => store.state.settings.quarto?.path || '')
     const checkQuarto = async () => {
       if (!platform) return
+      quartoError.value = ''
       quarto.value = { checked: false, found: false }
       const status = await platform.invoke('quarto:status', { refresh: true })
       quarto.value = { checked: true, ...status }
     }
-    // The main process reads quarto.path from the saved settings
-    const setQuartoPath = async (value) => {
-      updateSetting('quarto.path', value)
-      await store.dispatch('saveSettings')
-      checkQuarto()
+    const pickQuartoPath = async () => {
+      if (!platform) return
+      quartoError.value = ''
+      const result = await platform.invoke('quarto:pick-path')
+      if (result?.cancelled) return
+      if (!result?.success) {
+        quartoError.value = result?.error || 'Could not select Quarto executable.'
+        return
+      }
+      updateSetting('quarto.path', result.path)
+      quarto.value = { checked: true, ...result.status }
+    }
+    const clearQuartoPath = async () => {
+      if (!platform) return
+      quartoError.value = ''
+      const result = await platform.invoke('quarto:clear-path')
+      if (result?.success) {
+        updateSetting('quarto.path', '')
+        quarto.value = { checked: true, ...result.status }
+      }
     }
 
     const keyDraft = ref('')
@@ -293,7 +326,7 @@ export default {
     const saveKey = () => keyDraft.value.trim() && setKey(keyDraft.value)
     const removeKey = () => setKey('')
 
-    return { quarto, quartoPath, checkQuarto, setQuartoPath, defaults, llm, chat, tools, updateSetting, clampInt, keyDraft, hasKey, keyMessage, saveKey, removeKey, defaultFolder }
+    return { quarto, quartoError, quartoPath, checkQuarto, pickQuartoPath, clearQuartoPath, defaults, llm, chat, tools, updateSetting, clampInt, keyDraft, hasKey, keyMessage, saveKey, removeKey, defaultFolder }
   }
 }
 </script>

@@ -24,6 +24,26 @@ function hasExtension(filePath, extensions) {
   return extensions.includes(ext)
 }
 
+function canonicalPath(filePath) {
+  const resolved = path.resolve(filePath)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    // Target does not exist yet: resolve its nearest existing ancestor directory
+    const parts = []
+    let cur = resolved
+    while (cur !== path.dirname(cur)) {
+      try {
+        return path.join(fs.realpathSync(cur), ...parts.reverse())
+      } catch {
+        parts.push(path.basename(cur))
+        cur = path.dirname(cur)
+      }
+    }
+    return resolved
+  }
+}
+
 /**
  * Validate a path from the renderer.
  * @param {unknown} candidate - the value the renderer sent
@@ -44,16 +64,72 @@ function checkPath(candidate, { extensions, mustExist = false, label = 'file' })
   if (!hasExtension(resolved, extensions)) {
     throw new PathError(`Not a ${extensions.join(' or ')} file: ${resolved}`)
   }
-  if (mustExist) {
-    let stats
-    try {
-      stats = fs.statSync(resolved)
-    } catch {
-      throw new PathError(`The ${label} does not exist: ${resolved}`)
+  let exists = false
+  let stats
+  try {
+    stats = fs.statSync(resolved)
+    exists = true
+  } catch {
+    if (mustExist) throw new PathError(`The ${label} does not exist: ${resolved}`)
+  }
+  if (exists) {
+    if (mustExist && !stats.isFile()) throw new PathError(`Not a file: ${resolved}`)
+    // Resolve symlinks and verify the real target still has an allowed extension
+    const real = fs.realpathSync(resolved)
+    if (!hasExtension(real, extensions)) {
+      throw new PathError(`Symlink target is not a ${extensions.join(' or ')} file: ${resolved}`)
     }
-    if (!stats.isFile()) throw new PathError(`Not a file: ${resolved}`)
   }
   return resolved
+}
+
+/**
+ * Tracks files and directories explicitly authorized by the user (via open/save
+ * dialogs, CLI arguments, OS file open, recent files, or the chats folder) so a
+ * compromised renderer cannot read or overwrite arbitrary files on disk.
+ */
+function createPathScope() {
+  const authorizedFiles = new Set()
+  const authorizedDirs = new Set()
+
+  function authorizeFile(filePath) {
+    if (typeof filePath === 'string' && filePath.trim()) {
+      authorizedFiles.add(canonicalPath(filePath))
+    }
+  }
+
+  function authorizeDir(dirPath) {
+    if (typeof dirPath === 'string' && dirPath.trim()) {
+      authorizedDirs.add(canonicalPath(dirPath))
+    }
+  }
+
+  function isWithinDir(targetCanon, dirCanon) {
+    return targetCanon === dirCanon || targetCanon.startsWith(dirCanon + path.sep)
+  }
+
+  function isAuthorized(filePath, { allowSameDirOf = [] } = {}) {
+    if (typeof filePath !== 'string' || !filePath.trim()) return false
+    const canon = canonicalPath(filePath)
+    if (authorizedFiles.has(canon)) return true
+    for (const dir of authorizedDirs) {
+      if (isWithinDir(canon, dir)) return true
+    }
+    const parent = path.dirname(canon)
+    for (const ref of allowSameDirOf) {
+      if (ref && path.dirname(canonicalPath(ref)) === parent) return true
+    }
+    return false
+  }
+
+  function requireAuthorized(filePath, options) {
+    if (!isAuthorized(filePath, options)) {
+      throw new PathError(`Access to path is not authorized: ${filePath}`)
+    }
+    return path.resolve(filePath)
+  }
+
+  return { authorizeFile, authorizeDir, isAuthorized, requireAuthorized }
 }
 
 /** A .pdf path (see checkPath for options) */
@@ -84,9 +160,11 @@ function siblingPath(pdfPath, extension) {
 
 module.exports = {
   PathError,
+  canonicalPath,
   checkPath,
   checkPdfPath,
   checkChatPath,
   checkOpenablePath,
+  createPathScope,
   siblingPath
 }
