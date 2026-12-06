@@ -174,11 +174,11 @@ test.describe('Chat in its own window', () => {
     await popoutWindow('win.close()')
     await expect(window.locator('.chat-panel')).toHaveCount(1)
     await popOut()
-    const reopened = await popoutWindow('return win.getBounds()')
-    expect(reopened.width).toBe(saved.width)
-    expect(reopened.height).toBe(saved.height)
-    expect(Math.abs(reopened.x - saved.x)).toBeLessThan(40)
-    expect(Math.abs(reopened.y - saved.y)).toBeLessThan(60)
+    await expect.poll(async () => {
+      const b = await popoutWindow('return win.getBounds()')
+      return b.width === saved.width && b.height === saved.height &&
+        Math.abs(b.x - saved.x) < 40 && Math.abs(b.y - saved.y) < 60
+    }).toBe(true)
     await app.close()
     app = null
     fs.rmSync(tempDir, { recursive: true, force: true })

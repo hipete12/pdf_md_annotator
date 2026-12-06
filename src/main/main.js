@@ -82,21 +82,22 @@ function keepOnScreen(win) {
 function setUpChatPopout(win) {
   chatPopoutWindow = win
   win.removeMenu()
+  const initialBounds = store.get('chat.popoutBounds')
   const applySavedPosition = () => {
     if (win.isDestroyed()) return
-    const saved = store.get('chat.popoutBounds')
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    if (initialBounds && Number.isFinite(initialBounds.x) && Number.isFinite(initialBounds.y)) {
       const cur = win.getBounds()
       win.setBounds({
-        x: Math.round(saved.x),
-        y: Math.round(saved.y),
-        width: Math.round(Number.isFinite(saved.width) ? saved.width : cur.width),
-        height: Math.round(Number.isFinite(saved.height) ? saved.height : cur.height)
+        x: Math.round(initialBounds.x),
+        y: Math.round(initialBounds.y),
+        width: Math.round(Number.isFinite(initialBounds.width) ? initialBounds.width : cur.width),
+        height: Math.round(Number.isFinite(initialBounds.height) ? initialBounds.height : cur.height)
       })
     }
     keepOnScreen(win)
   }
   applySavedPosition()
+  const restoreTimer = setTimeout(applySavedPosition, 150)
   win.webContents.once('dom-ready', applySavedPosition)
   win.once('ready-to-show', applySavedPosition)
   let timer = null
@@ -110,6 +111,7 @@ function setUpChatPopout(win) {
   win.on('move', reportBounds)
   win.on('resize', reportBounds)
   win.on('closed', () => {
+    clearTimeout(restoreTimer)
     clearTimeout(timer)
     if (chatPopoutWindow === win) chatPopoutWindow = null
   })
