@@ -9,8 +9,6 @@
 export const INVOKE_CHANNELS = Object.freeze([
   'get-settings',
   'set-settings',
-  'get-setting',
-  'set-setting',
   'save-pdfmark',
   'commit-pdfmark',
   'save-pdf-as',

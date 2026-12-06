@@ -29,7 +29,14 @@ const store = new Store({
   }
 })
 
-const secrets = createSecrets(store)
+// API keys live in their own store file so they are never mixed with user settings
+const secretsStore = new Store({ name: 'pdf-annotator-secrets' })
+if (store.has('llmKeys')) {
+  if (!secretsStore.has('llmKeys')) secretsStore.set('llmKeys', store.get('llmKeys'))
+  store.delete('llmKeys')
+}
+
+const secrets = createSecrets(secretsStore)
 const LLM_USER_AGENT = `PDF-Annotator/${app.getVersion()}`
 
 let mainWindow = null
@@ -455,15 +462,6 @@ ipcMain.handle('set-settings', (event, settings) => {
     store.set(key, value)
   })
   return pickSettings(store.store)
-})
-
-ipcMain.handle('get-setting', (event, key) => {
-  return store.get(key)
-})
-
-ipcMain.handle('set-setting', (event, key, value) => {
-  store.set(key, value)
-  return store.get(key)
 })
 
 ipcMain.handle('save-pdfmark', async (event, { pdfPath, data } = {}) => {

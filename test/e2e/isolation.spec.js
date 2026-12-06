@@ -42,6 +42,11 @@ test.describe('Renderer isolation', () => {
   test('channels outside the allow-list are refused', async () => {
     const refused = await window.evaluate(() => window.pdfAnnotator.invoke('not-a-channel').then(() => 'allowed', err => err.message))
     expect(refused).toContain('not allowed')
+    // Direct electron-store key access is removed so secrets/internal keys cannot be read or overwritten
+    const refusedGet = await window.evaluate(() => window.pdfAnnotator.invoke('get-setting', 'llmKeys').then(() => 'allowed', err => err.message))
+    expect(refusedGet).toContain('not allowed')
+    const refusedSet = await window.evaluate(() => window.pdfAnnotator.invoke('set-setting', 'llmKeys', {}).then(() => 'allowed', err => err.message))
+    expect(refusedSet).toContain('not allowed')
     const sendThrows = await window.evaluate(() => {
       try { window.pdfAnnotator.send('not-a-channel'); return false } catch { return true }
     })

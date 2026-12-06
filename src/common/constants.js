@@ -260,8 +260,6 @@ export const PRISM_LANGUAGES = [
 export const IPC_CHANNELS = {
   GET_SETTINGS: 'get-settings',
   SET_SETTINGS: 'set-settings',
-  GET_SETTING: 'get-setting',
-  SET_SETTING: 'set-setting',
   SAVE_PDFMARK: 'save-pdfmark',
   COMMIT_PDFMARK: 'commit-pdfmark',
   OPEN_FILE_DIALOG: 'open-file-dialog',
