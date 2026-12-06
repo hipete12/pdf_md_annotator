@@ -54,6 +54,9 @@ test.describe('Renderer isolation', () => {
     // Allowed channels work
     const files = await window.evaluate(() => window.pdfAnnotator.invoke('get-recent-files'))
     expect(Array.isArray(files)).toBe(true)
+    // set-settings cannot overwrite quarto.path directly (must use native picker)
+    const after = await window.evaluate(() => window.pdfAnnotator.invoke('set-settings', { quarto: { path: '/bin/sh' } }))
+    expect(after.quarto.path).toBe('')
   })
 
   test('dropped files still have their path, and copying goes through the main process', async () => {

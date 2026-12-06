@@ -424,7 +424,13 @@ ipcMain.handle('get-settings', () => {
 })
 
 ipcMain.handle('set-settings', (event, settings) => {
+  const existingQuartoPath = store.get('quarto.path')
   Object.entries(pickSettings(settings)).forEach(([key, value]) => {
+    if (key === 'quarto') {
+      // quarto.path is only changed through the native picker (quarto:pick-path / quarto:clear-path)
+      store.set('quarto', { ...(value && typeof value === 'object' ? value : {}), path: existingQuartoPath || '' })
+      return
+    }
     store.set(key, value)
   })
   return pickSettings(store.store)
@@ -918,6 +924,29 @@ ipcMain.handle('doc:write', (event, { chatPath, content }) => {
 ipcMain.handle('quarto:status', async (event, { refresh = false } = {}) => {
   const found = await findQuarto(String(store.get('quarto.path') || '').trim(), { refresh })
   return found ? { found: true, ...found } : { found: false }
+})
+
+const VALID_QUARTO_BASENAMES = new Set(['quarto', 'quarto.exe', 'quarto.cmd'])
+
+ipcMain.handle('quarto:pick-path', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select Quarto Executable',
+    properties: ['openFile']
+  })
+  if (result.canceled || !result.filePaths.length) return { success: false, cancelled: true }
+  const chosen = path.resolve(result.filePaths[0])
+  if (!VALID_QUARTO_BASENAMES.has(path.basename(chosen).toLowerCase())) {
+    return { success: false, error: 'Please select the quarto executable (quarto or quarto.exe).' }
+  }
+  store.set('quarto.path', chosen)
+  const found = await findQuarto(chosen, { refresh: true })
+  return { success: true, path: chosen, status: found ? { found: true, ...found } : { found: false } }
+})
+
+ipcMain.handle('quarto:clear-path', async () => {
+  store.set('quarto.path', '')
+  const found = await findQuarto('', { refresh: true })
+  return { success: true, path: '', status: found ? { found: true, ...found } : { found: false } }
 })
 
 let activeRender = null

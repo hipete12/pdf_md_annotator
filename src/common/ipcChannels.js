@@ -30,6 +30,8 @@ export const INVOKE_CHANNELS = Object.freeze([
   'doc:read',
   'doc:write',
   'quarto:status',
+  'quarto:pick-path',
+  'quarto:clear-path',
   'doc:render',
   'doc:render-cancel',
   'open-path',
