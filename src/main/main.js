@@ -954,17 +954,19 @@ let activeRender = null
 const approvedCode = new Set()
 
 async function confirmRunCode(content) {
-  const languages = codeCellLanguages(content)
-  if (languages.length === 0) return 'run'
   const hash = crypto.createHash('sha256').update(content).digest('hex')
   if (approvedCode.has(hash)) return 'run'
+  const languages = codeCellLanguages(content)
   const counts = Object.entries(languages.reduce((acc, l) => ({ ...acc, [l]: (acc[l] || 0) + 1 }), {}))
     .map(([lang, n]) => `${n} ${lang}`).join(', ')
+  const message = languages.length
+    ? `Run ${languages.length} code cell${languages.length === 1 ? '' : 's'} (${counts})?`
+    : 'Render this document with code execution enabled?'
   const { response } = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
     title: 'Run Code Cells?',
-    message: `Run ${languages.length} code cell${languages.length === 1 ? '' : 's'} (${counts})?`,
-    detail: 'The model wrote this code. Running it executes it on your computer with your permissions. ' +
+    message,
+    detail: 'The model wrote this document. Running with code execution enabled executes code on your computer with your permissions. ' +
       'Read the document first and only run code you trust.',
     buttons: ['Run Code', 'Show Without Running', 'Cancel'],
     defaultId: 1,

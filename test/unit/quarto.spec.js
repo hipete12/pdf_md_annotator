@@ -109,6 +109,41 @@ describe('Quarto', function () {
   })
 })
 
+describe('sanitizeQmdForRender', () => {
+  const { sanitizeQmdForRender } = require('../../src/main/quarto')
+
+  it('strips dangerous YAML frontmatter keys, include shortcodes, and local file refs', () => {
+    const dirty = [
+      '---',
+      'title: Study Notes',
+      'filters:',
+      '  - /tmp/evil.lua',
+      'format:',
+      '  html:',
+      '    toc: true',
+      '    include-in-header: /etc/passwd',
+      '    css: /etc/hosts',
+      '---',
+      '',
+      '{{< include /etc/passwd >}}',
+      '{{< embed ../secret.ipynb >}}',
+      '![img](/etc/passwd)',
+      '<img src="file:///etc/shadow">',
+      '![safe](https://example.com/chart.png)'
+    ].join('\n')
+
+    const clean = sanitizeQmdForRender(dirty)
+    expect(clean).to.include('title: Study Notes')
+    expect(clean).to.include('toc: true')
+    expect(clean).to.not.include('evil.lua')
+    expect(clean).to.not.include('/etc/passwd')
+    expect(clean).to.not.include('/etc/hosts')
+    expect(clean).to.not.include('/etc/shadow')
+    expect(clean).to.not.include('secret.ipynb')
+    expect(clean).to.include('https://example.com/chart.png')
+  })
+})
+
 describe('prepareForViewer', () => {
   const { prepareForViewer } = require('../../src/main/quarto')
 

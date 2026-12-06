@@ -151,13 +151,26 @@ export function extractQmd(text, title = 'Notes') {
   return `${body.trim()}\n`
 }
 
-/** Languages of executable code cells (```{python} ...), in order of appearance */
+/**
+ * Languages of executable code cells (backtick or tilde fences, optionally
+ * indented/quoted, plus inline `{lang}` / `r` expressions), in order of
+ * appearance.
+ */
 export function codeCellLanguages(qmd) {
+  const source = String(qmd || '')
   const languages = []
-  for (const match of String(qmd || '').matchAll(/^```+\s*\{(\w+)[^}]*\}/gm)) {
+  for (const match of source.matchAll(/^[ \t>]*(?:`{3,}|~{3,})\s*\{(\w+)[^}]*\}/gm)) {
     const lang = match[1].toLowerCase()
     if (['mermaid', 'dot', 'ojs'].includes(lang)) continue
     languages.push(lang)
+  }
+  for (const match of source.matchAll(/`\{(\w+)[^}]*\}\s+[^`\n]+`/g)) {
+    const lang = match[1].toLowerCase()
+    if (['mermaid', 'dot', 'ojs'].includes(lang)) continue
+    languages.push(lang)
+  }
+  for (const match of source.matchAll(/(?<!`)`r\s+[^`\n]+`/g)) {
+    if (match[0]) languages.push('r')
   }
   return languages
 }
